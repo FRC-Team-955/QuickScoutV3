@@ -45,9 +45,10 @@ export type Session = {
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
   schedule: Match[];
+  queue: String[];
   draft: Draft | null;
   reports: Report[];
-  outbox: string[];
+  outbox: [] | null;
   eventKey: string;
   homeTeam: number;
   events: Record<string, EventData>;
@@ -69,6 +70,7 @@ export const initialSession = (): Session => ({
     { id: "demo-qm2", number: 2, teams: [1540, 955, 2046, 997, 2471, 749] },
     { id: "demo-qm3", number: 3, teams: [997, 2046, 749, 955, 1540, 2471] },
   ],
+  queue: [],
   draft: null,
   reports: [],
   outbox: [],

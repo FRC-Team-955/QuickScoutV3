@@ -20,7 +20,7 @@ import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
 import type { Report, Session } from "./lib/model";
-import { mergeDownloadedReports, withTimeout } from "./lib/sync";
+import { mergeDownloadedReports, updateQueue, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const tabs = [
   { id: "dashboard", label: "Overview" },
@@ -220,6 +220,28 @@ useEffect(() => {
     }
   }
 
+  async function pullQueue(account: User) {
+    
+    
+    try {
+      const snapshot = await withTimeout(getDocFromServer(doc(db, "queue", "test"))); // queue is String[] in queue/test/queue (last one is the field in a doc called test)
+
+      if (!canTransfer(account.uid)) return;
+      setLastServerContact(Date.now());
+      const q: String[] = snapshot.data()?.queue.map((x: any) =>
+        x,
+      );
+      await change((current) => current.offline ? current : updateQueue(current,q));
+
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+     
+      
+      setDownloadBusy(false);
+    }
+  }
+
   if (user === null) {
     return <AuthPanel />;
   }
@@ -394,7 +416,7 @@ useEffect(() => {
             <Button
                 variant="outline"
                 disabled={downloadBusy || uploadBusy || !network || session.offline}
-                onClick={async ()=>{ downloadAll(user)
+                onClick={async ()=>{ downloadAll(user); console.log("aaaaa"); pullQueue(user);
               }}
             >
               Sync

@@ -10,6 +10,10 @@ export function mergeDownloadedReports(session: Session, downloaded: Report[]): 
   return { ...session, reports: [...reports.values()] };
 }
 
+export function updateQueue(session: Session, downloaded: String[]): Session {
+  return { ...session, queue: [...downloaded.values()] };
+}
+
 // A timed-out write may still reach Firebase. Keep it queued for an identical retry.
 export async function withTimeout<T>(request: Promise<T>, milliseconds = 12000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
