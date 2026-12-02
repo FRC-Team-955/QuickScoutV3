@@ -558,9 +558,7 @@ useEffect(() => {
           </section>
           <div className="grid gap-3 lg:grid-cols-2">
            
-            <Todo title="Offline app startup">
-              Cache the app shell and apply updates between scouting sessions.
-            </Todo>
+           
             
           </div>
           
