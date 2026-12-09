@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CloudDownload, Upload, Radio } from "lucide-react";
+import { Check, CloudDownload, Play, Share2, Square, Upload, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,7 +7,9 @@ import Todo from "@/components/Todo";
 import { eventReports } from "@/lib/analytics";
 import { matchLabel } from "@/lib/tba";
 import { mergeReports, parseReports } from "@/lib/transfer";
-import { applyEvent, type Session } from "@/lib/model";
+import { applyEvent, applyPublishedSchedule, matchMatchesQueue, type Session } from "@/lib/model";
+import { changeSession } from "@/lib/storage";
+import { endQueuedMatch, leaveSharedQueue, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
 import type { EventSource } from "@/lib/use-event";
 
@@ -17,17 +19,24 @@ export default function Lead({
   source,
   network,
   saving,
+  user,
+  onServerContact,
 }: {
   session: Session;
   change: ChangeSession;
   source: EventSource;
   network: boolean;
   saving: boolean;
+  user: string;
+  onServerContact?: () => void;
 }) {
   const [eventKey, setEventKey] = useState(session.eventKey === "demo" ? "2026joh" : session.eventKey);
   const [teams, setTeams] = useState("955, 749, 997, 2471, 1540, 2046");
   const [matchNumber, setMatchNumber] = useState("4");
   const [message, setMessage] = useState("");
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueMessage, setQueueMessage] = useState("");
+  const online = network && !session.offline;
   const numbers = teams
     .split(/[,\s]+/)
     .filter(Boolean)
@@ -39,6 +48,115 @@ export default function Lead({
     numbers.every((number) => Number.isInteger(number) && number > 0) &&
     new Set(numbers).size === 6;
   const reports = eventReports(session.reports, session.eventKey);
+  const activeMatchObj = session.activeMatch
+    ? session.schedule.find((item) => item.id === session.activeMatch!.matchId)
+    : undefined;
+  const activeAssignments = session.activeMatch
+    ? Object.entries(session.activeMatch.assignments)
+    : [];
+
+  async function syncPublishedSchedule(targetSession?: Session) {
+    if (!online) return;
+    setQueueBusy(true);
+    setQueueMessage("");
+    try {
+      const latest = targetSession ?? (await changeSession((current) => current));
+      const result = await publishSharedSchedule(latest);
+      onServerContact?.();
+      await change((current) => {
+        if (current.offline) return current;
+        const withSchedule = result.scheduleState
+          ? applyPublishedSchedule(current, result.scheduleState)
+          : current;
+        return {
+          ...withSchedule,
+          queue: result.queue,
+          activeMatch: result.activeMatch,
+        };
+      });
+      setQueueMessage("Schedule published to shared queue.");
+    } catch (error) {
+      setQueueMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleStartMatch() {
+    if (!online || queueBusy) return;
+    setQueueBusy(true);
+    setQueueMessage("");
+    try {
+      const result = await startQueuedMatch({
+        session,
+        leadUid: user,
+        leadName: session.name.trim() || "Lead",
+      });
+      onServerContact?.();
+      await change((current) => {
+        if (current.offline) return current;
+        const withSchedule = result.scheduleState
+          ? applyPublishedSchedule(current, result.scheduleState)
+          : current;
+        return {
+          ...withSchedule,
+          queue: result.queue,
+          activeMatch: result.activeMatch,
+        };
+      });
+      const startedMatch = session.schedule.find((m) => m.id === result.activeMatch.matchId);
+      setQueueMessage(`Started ${startedMatch ? matchLabel(startedMatch) : result.activeMatch.matchId}.`);
+    } catch (error) {
+      setQueueMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleEndMatch() {
+    if (!online || queueBusy) return;
+    setQueueBusy(true);
+    setQueueMessage("");
+    try {
+      const result = await endQueuedMatch(session);
+      onServerContact?.();
+      await change((current) => {
+        if (current.offline) return current;
+        const withSchedule = result.scheduleState
+          ? applyPublishedSchedule(current, result.scheduleState)
+          : current;
+        return {
+          ...withSchedule,
+          queue: result.queue,
+          activeMatch: result.activeMatch,
+        };
+      });
+      setQueueMessage("Match ended. Queue advanced to next match.");
+    } catch (error) {
+      setQueueMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleRemoveScout(uid: string) {
+    if (!online || queueBusy) return;
+    setQueueBusy(true);
+    setQueueMessage("");
+    try {
+      const result = await leaveSharedQueue(session, uid);
+      onServerContact?.();
+      await change((current) =>
+        current.offline
+          ? current
+          : { ...current, queue: result.queue, activeMatch: result.activeMatch },
+      );
+    } catch (error) {
+      setQueueMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
   async function importFile(file?: File) {
     if (!file) return;
     try {
@@ -79,16 +197,30 @@ export default function Lead({
                 onChange={(event) => setEventKey(event.target.value.toLowerCase().trim())}
               />
             </label>
-            <Button
-              disabled={
-                source.loading || saving || session.offline || !network || !/^\d{4}[a-z0-9]+$/.test(eventKey)
-              }
-              onClick={() => void source.refresh(eventKey)}
-            >
-              {source.loading ? "Loading event…" : "Load event from TBA"}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={
+                  source.loading || saving || session.offline || !network || !/^\d{4}[a-z0-9]+$/.test(eventKey)
+                }
+                onClick={async () => {
+                  const ok = await source.refresh(eventKey);
+                  if (ok && online) await syncPublishedSchedule();
+                }}
+              >
+                {source.loading ? "Loading event…" : "Load event from TBA"}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={saving || queueBusy || !online || !session.schedule.length}
+                onClick={() => void syncPublishedSchedule(session)}
+              >
+                <Share2 size={15} />
+                Publish schedule
+              </Button>
+            </div>
             <p className="text-sm text-muted-foreground">
-              Matches, teams, results, stream information, and official OPR are cached on this device.
+              Matches, teams, results, stream information, and official OPR are cached on this device and
+              published to online scouts when connected.
             </p>
             {source.error && (
               <p className="text-amber-300" role="alert">
@@ -100,11 +232,12 @@ export default function Lead({
               <select
                 className="field"
                 value={session.eventKey}
-                onChange={(event) => {
+                onChange={async (event) => {
                   const key = event.target.value;
-                  void change((current) =>
+                  const saved = await change((current) =>
                     current.events[key] ? applyEvent(current, current.events[key]) : current,
                   );
+                  if (saved && online) await syncPublishedSchedule();
                 }}
               >
                 {[...new Set([session.eventKey, ...Object.keys(session.events)])].map((key) => (
@@ -173,9 +306,10 @@ export default function Lead({
             <select
               className="field"
               value={session.preferredMatchId ?? ""}
-              onChange={(event) => {
+              onChange={async (event) => {
                 const preferredMatchId = event.target.value || undefined;
-                void change((current) => ({ ...current, preferredMatchId }));
+                const saved = await change((current) => ({ ...current, preferredMatchId }));
+                if (saved && online) await syncPublishedSchedule();
               }}
             >
               <option value="">First upcoming match</option>
@@ -243,8 +377,8 @@ export default function Lead({
                   (match) => (match.level ?? "qm") === "qm" && match.number === Number(matchNumber),
                 )
               }
-              onClick={() =>
-                void change((current) =>
+              onClick={async () => {
+                const saved = await change((current) =>
                   current.schedule.some(
                     (match) => (match.level ?? "qm") === "qm" && match.number === Number(matchNumber),
                   )
@@ -262,10 +396,11 @@ export default function Lead({
                           },
                         ].sort((a, b) => a.number - b.number),
                       },
-                )
-              }
+                );
+                if (saved && online) await syncPublishedSchedule();
+              }}
             >
-              Add match locally
+              {online ? "Add & publish match" : "Add match locally"}
             </Button>
           </details>
         </CardContent>
@@ -300,17 +435,119 @@ export default function Lead({
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
-          <CardTitle>Scout status</CardTitle>
+        <CardHeader className="flex-row items-center justify-between gap-3">
+          <CardTitle>Live queue & match control</CardTitle>
+          <span className="pill">{session.queue.length} queued</span>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {session.activeMatch ? (
+              <Button
+                variant="destructive"
+                disabled={!online || saving || queueBusy}
+                onClick={() => void handleEndMatch()}
+              >
+                <Square size={15} />
+                End {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+              </Button>
+            ) : (
+              <Button
+                disabled={!online || saving || queueBusy || !session.queue.length}
+                onClick={() => void handleStartMatch()}
+              >
+                <Play size={15} />
+                Start match ({Math.min(6, session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length)} scouts)
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={!online || saving || queueBusy || !session.schedule.length}
+              onClick={() => void syncPublishedSchedule(session)}
+            >
+              <Share2 size={15} />
+              Publish schedule
+            </Button>
+          </div>
+          {queueMessage && (
+            <p role="status" className="notice">
+              {queueMessage}
+            </p>
+          )}
+          {session.activeMatch && (
+            <div className="space-y-2">
+              <p className="text-xs uppercase tracking-wider text-emerald-300">
+                Active match · {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+              </p>
+              <ul className="space-y-2">
+                {activeAssignments.map(([uid, info]) => (
+                  <li key={uid} className="report flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <strong>{info.name}</strong>{" "}
+                      <small className="font-mono text-muted-foreground" title={uid}>
+                        ({uid.slice(0, 8)})
+                      </small>
+                    </div>
+                    <span className="text-sm">
+                      Team <b>{info.team}</b> · <span className="text-emerald-300">Scouting</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="report flex flex-wrap justify-between gap-3">
             <strong>{session.name || "Unnamed scout"} · this device</strong>
             <span>
               {session.draft ? `Scouting ${session.draft.team}` : "Available"} · {session.outbox.length}{" "}
-              pending · never synced
+              pending ·{" "}
+              {session.lastSync
+                ? `last synced ${new Date(session.lastSync).toLocaleTimeString()}`
+                : "never synced"}
             </span>
           </div>
+          {session.queue.length ? (
+            <ul className="space-y-2">
+              {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam], index) => {
+                const queuedMatch = session.schedule.find((item) =>
+                  matchMatchesQueue(item, queuedMatchKey),
+                );
+                return (
+                  <li
+                    key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
+                    className="report flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-xs font-mono text-muted-foreground mr-2">
+                        #{index + 1}
+                      </span>
+                      <strong>{scoutName}</strong>{" "}
+                      <small className="font-mono text-muted-foreground" title={uid}>
+                        ({uid.slice(0, 8)})
+                      </small>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm">
+                        {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey} · Team{" "}
+                        <b>{queuedTeam}</b>
+                      </span>
+                      {online && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={queueBusy || saving}
+                          onClick={() => void handleRemoveScout(uid)}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="empty">No scouts currently in the queue.</p>
+          )}
         </CardContent>
       </Card>
       <Todo title="Shared queue & scout roster">

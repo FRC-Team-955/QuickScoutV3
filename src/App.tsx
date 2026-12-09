@@ -17,10 +17,10 @@ import { auth, db } from "./lib/firebase";
 import type { User } from "firebase/auth";
 import { signOut, sendEmailVerification } from "firebase/auth";
 import AuthPanel from "./components/AuthPanel";
-import { collection, doc, getDocFromServer, getDocsFromServer, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
+import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
-import type { Report, Session } from "./lib/model";
-import { mergeDownloadedReports, updateQueue, withTimeout } from "./lib/sync";
+import { applyPublishedSchedule, type Report, type Session } from "./lib/model";
+import { mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const tabs = [
   { id: "dashboard", label: "Overview" },
@@ -58,6 +58,41 @@ export default function App() {
   sessionRef.current = session;
   const transferBusy = useRef(false);
   const sessionReady = session !== null;
+
+  function applyLiveQueueDoc(
+    current: Session,
+    data: Record<string, unknown> | undefined,
+    uid: string,
+  ): Session {
+    const parsed = parseQueueDoc(data);
+    let next = parsed.scheduleState ? applyPublishedSchedule(current, parsed.scheduleState) : current;
+    next = {
+      ...next,
+      queue: parsed.queue,
+      activeMatch: parsed.activeMatch,
+    };
+    const myAssignment = parsed.activeMatch?.assignments?.[uid];
+    if (
+      myAssignment &&
+      !next.draft &&
+      next.lastStartedMatchId !== parsed.activeMatch!.id
+    ) {
+      next = {
+        ...next,
+        lastStartedMatchId: parsed.activeMatch!.id,
+        draft: {
+          id: crypto.randomUUID(),
+          mode: next.preferredMode ?? "objective",
+          eventKey: next.eventKey,
+          matchId: parsed.activeMatch!.matchId,
+          team: myAssignment.team,
+          ownerUid: uid,
+          values: {},
+        },
+      };
+    }
+    return next;
+  }
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -111,6 +146,34 @@ export default function App() {
     void checkRole();
     return () => { cancelled = true; };
   }, [user, network, session?.offline, sessionReady, roleRetry, change]);
+
+  useEffect(() => {
+    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    const currentUid = user.uid;
+    const unsubscribe = onSnapshot(
+      doc(db, "queue", "test"),
+      (snapshot) => {
+        if (auth.currentUser?.uid !== currentUid) return;
+        setLastServerContact(Date.now());
+        const data = snapshot.data();
+        let openedDraft = false;
+        void change((current) => {
+          if (current.offline) return current;
+          const next = applyLiveQueueDoc(current, data, currentUid);
+          openedDraft = !current.draft && !!next.draft;
+          return next;
+        }).then((saved) => {
+          if (saved && openedDraft && window.location.hash !== "#scouting") {
+            window.location.hash = "scouting";
+          }
+        });
+      },
+      (snapshotError) => {
+        setMessage(snapshotError.message);
+      },
+    );
+    return unsubscribe;
+  }, [user, sessionReady, isLead, network, session?.offline, change]);
 
   useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -198,46 +261,37 @@ useEffect(() => {
     }
   }
 
-  async function downloadAll(account: User) {
+  async function downloadAllReports(account: User) {
+    // Never replace local data with an empty or partial offline cache response.
+    const snapshot = await withTimeout(getDocsFromServer(collection(db, "reports")));
+    if (!canTransfer(account.uid)) return;
+    setLastServerContact(Date.now());
+    const reports: Report[] = snapshot.docs.map((document) =>
+      validate({ ...document.data(), id: document.id }),
+    );
+    await change((current) => (current.offline ? current : mergeDownloadedReports(current, reports)));
+  }
+
+  async function pullQueue(account: User) {
+    const snapshot = await withTimeout(getDocFromServer(doc(db, "queue", "test")));
+    if (!canTransfer(account.uid)) return;
+    setLastServerContact(Date.now());
+    const data = snapshot.data();
+    await change((current) => (current.offline ? current : applyLiveQueueDoc(current, data, account.uid)));
+  }
+
+  async function syncAll(account: User) {
     if (transferBusy.current || !canTransfer(account.uid)) return;
     transferBusy.current = true;
     setDownloadBusy(true);
     setMessage("");
     try {
-      // Never replace local data with an empty or partial offline cache response.
-      const snapshot = await withTimeout(getDocsFromServer(collection(db, "reports")));
-      if (!canTransfer(account.uid)) return;
-      setLastServerContact(Date.now());
-      const reports: Report[] = snapshot.docs.map((document) =>
-        validate({ ...document.data(), id: document.id }),
-      );
-      await change((current) => current.offline ? current : mergeDownloadedReports(current, reports));
+      await downloadAllReports(account);
+      await pullQueue(account);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       transferBusy.current = false;
-      setDownloadBusy(false);
-    }
-  }
-
-  async function pullQueue(account: User) {
-    
-    
-    try {
-      const snapshot = await withTimeout(getDocFromServer(doc(db, "queue", "test"))); // queue is String[] in queue/test/queue (last one is the field in a doc called test)
-
-      if (!canTransfer(account.uid)) return;
-      setLastServerContact(Date.now());
-      const q: String[] = snapshot.data()?.queue.map((x: any) =>
-        x,
-      );
-      await change((current) => current.offline ? current : updateQueue(current,q));
-
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-     
-      
       setDownloadBusy(false);
     }
   }
@@ -416,10 +470,11 @@ useEffect(() => {
             <Button
                 variant="outline"
                 disabled={downloadBusy || uploadBusy || !network || session.offline}
-                onClick={async ()=>{ downloadAll(user); console.log("aaaaa"); pullQueue(user);
-              }}
+                onClick={() => {
+                  void syncAll(user);
+                }}
             >
-              Sync
+              {downloadBusy ? "Syncing…" : "Sync"}
             </Button>
             <span>
               Last push sync:{" "}
@@ -479,7 +534,15 @@ useEffect(() => {
               <Dashboard session={session} navigate={navigate} />
             )}
             {page === "scouting" && (
-              <Scouting session={session} change={change} saving={saving} user={user.uid}/>
+              <Scouting
+                session={session}
+                change={change}
+                saving={saving}
+                user={user.uid}
+                isLead={isLead}
+                network={network}
+                onServerContact={() => setLastServerContact(Date.now())}
+              />
             )}
             {page === "pit" && (
               <Scouting
@@ -489,6 +552,9 @@ useEffect(() => {
                 saving={saving}
                 pit
                 user={user.uid}
+                isLead={isLead}
+                network={network}
+                onServerContact={() => setLastServerContact(Date.now())}
               />
             )}
             {page === "matches" && <Matches session={session} />}
@@ -513,6 +579,8 @@ useEffect(() => {
                 source={source}
                 network={network}
                 saving={saving}
+                user={user.uid}
+                onServerContact={() => setLastServerContact(Date.now())}
               />
             ) : (<BrosNotLead></BrosNotLead>)
             )}

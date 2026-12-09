@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Check, Play, ShieldCheck, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import Todo from "@/components/Todo";
-import { suggestTeam, submitDraft, type Mode, type Session } from "@/lib/model";
+import { applyPublishedSchedule, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type Session } from "@/lib/model";
+import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, startQueuedMatch } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { languages } from "@/lib/translations";
 import type { ChangeSession } from "@/lib/use-session";
@@ -16,14 +16,20 @@ export default function Scouting({
   saving,
   pit = false,
   user,
+  isLead = false,
+  network,
+  onServerContact,
 }: {
   session: Session;
   change: ChangeSession;
   saving: boolean;
   pit?: boolean;
   user: string;
+  isLead?: boolean;
+  network: boolean;
+  onServerContact?: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>("objective");
+  const [mode, setMode] = useState<Exclude<Mode, "pit">>(session.preferredMode ?? "objective");
   const [matchId, setMatchId] = useState(
     session.preferredMatchId ??
       session.schedule.find((match) => !played(match))?.id ??
@@ -34,19 +40,29 @@ export default function Scouting({
   const [override, setOverride] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [cancel, setCancel] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState("");
   const [values, setValues] = useState(session.draft?.values ?? {});
   const draft = session.draft;
+  const onlineQueueMode = !pit && network && !session.offline;
+  useEffect(() => {
+    if (session.preferredMode) setMode(session.preferredMode);
+  }, [session.preferredMode]);
   useEffect(() => {
     setValues(draft?.values ?? {});
     setCancel(false);
   }, [draft?.id]);
   useEffect(() => {
-    if (session.preferredMatchId) setMatchId(session.preferredMatchId);
+    if (session.preferredMatchId) {
+      setMatchId(session.preferredMatchId);
+      setOverride("");
+    }
   }, [session.preferredMatchId]);
   useEffect(() => {
-    if (!session.schedule.some((match) => match.id === matchId))
+    if (!session.schedule.some((match) => match.id === matchId)) {
       setMatchId(session.schedule[0]?.id ?? "");
-    setOverride("");
+      setOverride("");
+    }
   }, [session.eventKey, session.schedule, matchId]);
 
   function update(key: string, value: ValueUpdate) {
@@ -72,8 +88,93 @@ export default function Scouting({
         : current,
     );
   }
+  async function applyQueueResult(result: {
+    queue: Session["queue"];
+    activeMatch: Session["activeMatch"];
+    scheduleState: Parameters<typeof applyPublishedSchedule>[1] | null;
+  }) {
+    onServerContact?.();
+    await change((current) => {
+      if (current.offline) return current;
+      const withSchedule = result.scheduleState
+        ? applyPublishedSchedule(current, result.scheduleState)
+        : current;
+      return {
+        ...withSchedule,
+        queue: result.queue,
+        activeMatch: result.activeMatch,
+      };
+    });
+  }
+
+  async function handleJoinQueue() {
+    if (queueBusy || !onlineQueueMode) return;
+    setSubmitted(false);
+    setQueueError("");
+    if (!session.name.trim()) {
+      setQueueError("A scout name is required.");
+      return;
+    }
+    setQueueBusy(true);
+    try {
+      const result = await joinSharedQueue(session, user);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeaveQueue() {
+    if (queueBusy || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await leaveSharedQueue(session, user);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeadStartMatch() {
+    if (queueBusy || !isLead || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await startQueuedMatch({
+        session,
+        leadUid: user,
+        leadName: session.name.trim() || "Lead",
+      });
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeadEndMatch() {
+    if (queueBusy || !isLead || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await endQueuedMatch(session);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
   function ready(selectedTeam = team) {
     setSubmitted(false);
+    setQueueError("");
     void change((current) => {
       if (current.draft) return current;
       const match = current.schedule.find((match) => match.id === matchId);
@@ -82,7 +183,7 @@ export default function Scouting({
         : override
           ? Number(override)
           : match
-            ? suggestTeam(current, match, mode)
+            ? suggestTeam(current, match, mode, user)
             : null;
       if (
         !current.name.trim() ||
@@ -212,7 +313,33 @@ export default function Scouting({
     );
 
   const match = session.schedule.find((match) => match.id === matchId);
-  const suggested = match ? suggestTeam(session, match, mode) : null;
+  const suggested = match ? suggestTeam(session, match, mode, user) : null;
+  const myQueueIndex = !pit
+    ? session.queue.findIndex(([entryUid]) => entryUid === user)
+    : -1;
+  const myQueueEntry = myQueueIndex >= 0 ? session.queue[myQueueIndex] : undefined;
+  const myQueuedMatch = myQueueEntry
+    ? session.schedule.find((item) => matchMatchesQueue(item, myQueueEntry[2]))
+    : undefined;
+  const mySlotIndex =
+    myQueueEntry && myQueuedMatch ? myQueuedMatch.teams.indexOf(myQueueEntry[3]) : -1;
+  const nextQueueMatchId = session.queue[0]?.[2];
+  const nextQueueMatch = nextQueueMatchId
+    ? session.schedule.find((item) => matchMatchesQueue(item, nextQueueMatchId))
+    : session.schedule.find(
+        (item) =>
+          item.id !== session.activeMatch?.matchId &&
+          (session.preferredMatchId ? item.id === session.preferredMatchId : !played(item)),
+      ) ?? session.schedule.find((item) => item.id !== session.activeMatch?.matchId);
+  const nextMatchCount = nextQueueMatch
+    ? session.queue.filter(([, , m]) => matchMatchesQueue(nextQueueMatch, m)).length
+    : 0;
+  const activeMatchObj = session.activeMatch
+    ? session.schedule.find((item) => item.id === session.activeMatch!.matchId)
+    : undefined;
+  const activeAssignments = session.activeMatch
+    ? Object.entries(session.activeMatch.assignments)
+    : [];
   const teams =
     session.events[session.eventKey]?.teams ??
     [...new Set(session.schedule.flatMap((match) => match.teams))].map(
@@ -244,21 +371,26 @@ export default function Scouting({
           <p>
             {pit
               ? "Record capabilities and autos before the match."
-              : "Choose a match and scouting mode."}
+              : onlineQueueMode
+                ? "Join the live queue; lead starts the match and assigns your robot automatically."
+                : "Choose a match and scouting mode."}
           </p>
         </div>
         <span className="pill">
-          {session.offline ? "Offline collection" : "Local queue preview"}
+          {session.offline
+            ? "Offline collection"
+            : network
+              ? "Online · live queue"
+              : "No network · local mode"}
         </span>
       </div>
       <Card>
         <CardHeader>
           <CardTitle>
-            {pit ? "Start an interview" : "Your next assignment"}
+            {pit ? "Start an interview" : onlineQueueMode ? "Match queue" : "Your next assignment"}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
-          
           {pit ? (
             <label className="block space-y-2 max-w-xs">
               Team number
@@ -279,6 +411,7 @@ export default function Scouting({
                     onClick={() => {
                       setMode(item);
                       setOverride("");
+                      void change((current) => ({ ...current, preferredMode: item }));
                     }}
                   >
                     {item === "objective"
@@ -287,75 +420,171 @@ export default function Scouting({
                   </button>
                 ))}
               </div>
-              <label className="block space-y-2 max-w-md">
-                Match
-                <select
-                  className="field"
-                  value={matchId}
-                  onChange={(event) => setMatchId(event.target.value)}
-                >
-                  {session.schedule.map((match) => (
-                    <option key={match.id} value={match.id}>
-                      {matchLabel(match)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="assignment">
-                <span>Suggested team</span>
-                <strong>
-                  {override
-                    ? `Team ${override}`
-                    : suggested
-                      ? `Team ${suggested}`
-                      : "No uncovered team"}
-                </strong>
-                <div className="alliance-line">
-                  {match?.teams.map((number, index) => (
-                    <span
-                      key={`${index}-${number}`}
-                      className={index < 3 ? "red-team" : "blue-team"}
-                    >
-                      {number}
-                    </span>
-                  ))}
+              {onlineQueueMode ? (
+                <div className="assignment">
+                  <span>
+                    {myQueueEntry
+                      ? `Queue position #${myQueueIndex + 1}`
+                      : session.activeMatch
+                        ? `${activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId} in progress`
+                        : nextQueueMatch
+                          ? `Next match · ${matchLabel(nextQueueMatch)}`
+                          : "Queue status"}
+                  </span>
+                  <strong>
+                    {myQueueEntry
+                      ? `Team ${myQueueEntry[3]}`
+                      : nextQueueMatch
+                        ? `${nextMatchCount} / ${nextQueueMatch.teams.length || 6} slotted`
+                        : "Waiting for schedule"}
+                  </strong>
+                  {myQueueEntry && myQueuedMatch && (
+                    <div className="alliance-line">
+                      {myQueuedMatch.teams.map((number, index) => (
+                        <span
+                          key={`${index}-${number}`}
+                          className={`${index < 3 ? "red-team" : "blue-team"} ${
+                            number === myQueueEntry[3] ? "ring-1 ring-primary" : "opacity-60"
+                          }`}
+                        >
+                          {number}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p>
+                    {myQueueEntry
+                      ? `Assigned ${myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}${
+                          mySlotIndex >= 0
+                            ? ` (${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`})`
+                            : ""
+                        }. Scouting opens automatically when lead starts the match.`
+                      : "Join the queue to claim the next open slot across upcoming matches."}
+                  </p>
                 </div>
-                <p>
-                  Balanced using your scout ID and local coverage. Shared claims
-                  are pending.
-                </p>
-              </div>
-              <details className="text-sm text-muted-foreground">
-                <summary>Manual fallback</summary>
-                <label className="block mt-3">
-                  Team for this match
-                  <select
-                    className="field mt-2"
-                    value={override}
-                    onChange={(event) => setOverride(event.target.value)}
-                  >
-                    <option value="">Use suggested team</option>
-                    {match?.teams.map((number) => (
-                      <option key={number}>{number}</option>
-                    ))}
-                  </select>
-                </label>
-              </details>
+              ) : (
+                <>
+                  <label className="block space-y-2 max-w-md">
+                    Match
+                    <select
+                      className="field"
+                      value={matchId}
+                      onChange={(event) => {
+                        setMatchId(event.target.value);
+                        setOverride("");
+                      }}
+                    >
+                      {session.schedule.map((match) => (
+                        <option key={match.id} value={match.id}>
+                          {matchLabel(match)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="assignment">
+                    <span>Suggested team</span>
+                    <strong>
+                      {override
+                        ? `Team ${override}`
+                        : suggested
+                          ? `Team ${suggested}`
+                          : "No uncovered team"}
+                    </strong>
+                    <div className="alliance-line">
+                      {match?.teams.map((number, index) => (
+                        <span
+                          key={`${index}-${number}`}
+                          className={index < 3 ? "red-team" : "blue-team"}
+                        >
+                          {number}
+                        </span>
+                      ))}
+                    </div>
+                    <p>
+                      Offline mode: balanced locally using your scout ID and saved reports.
+                    </p>
+                  </div>
+                  <details className="text-sm text-muted-foreground">
+                    <summary>Manual fallback</summary>
+                    <label className="block mt-3">
+                      Team for this match
+                      <select
+                        className="field mt-2"
+                        value={override}
+                        onChange={(event) => setOverride(event.target.value)}
+                      >
+                        <option value="">Use suggested team</option>
+                        {match?.teams.map((number) => (
+                          <option key={number}>{number}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </details>
+                </>
+              )}
             </>
           )}
-          <Button
-            size="lg"
-            disabled={
-              saving ||
-              (pit
-                ? !/^\d+$/.test(team) || Number(team) < 1
-                : !suggested && !override)
-            }
-            onClick={() => ready()}
-          >
-            {pit ? "Start pit scouting" : "Ready · claim team"}
-            <ArrowRight />
-          </Button>
+          {queueError && (
+            <p role="alert" className="text-sm text-amber-300">
+              {queueError}
+            </p>
+          )}
+          {onlineQueueMode ? (
+            <div className="flex flex-wrap gap-3">
+              <Button
+                size="lg"
+                variant={myQueueEntry ? "outline" : "default"}
+                disabled={saving || queueBusy || (!myQueueEntry && !session.schedule.length)}
+                onClick={() => void (myQueueEntry ? handleLeaveQueue() : handleJoinQueue())}
+              >
+                {queueBusy
+                  ? myQueueEntry
+                    ? "Leaving queue…"
+                    : "Joining queue…"
+                  : myQueueEntry
+                    ? "Leave queue"
+                    : "Join queue"}
+                {!myQueueEntry && <ArrowRight />}
+              </Button>
+              {isLead && (
+                session.activeMatch ? (
+                  <Button
+                    size="lg"
+                    variant="destructive"
+                    disabled={saving || queueBusy}
+                    onClick={() => void handleLeadEndMatch()}
+                  >
+                    <Square size={16} />
+                    End match
+                  </Button>
+                ) : (
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    disabled={saving || queueBusy || !session.queue.length}
+                    onClick={() => void handleLeadStartMatch()}
+                  >
+                    <Play size={16} />
+                    Start match
+                  </Button>
+                )
+              )}
+            </div>
+          ) : (
+            <Button
+              size="lg"
+              disabled={
+                saving ||
+                (pit
+                  ? !/^\d+$/.test(team) || Number(team) < 1
+                  : !suggested && !override)
+              }
+              onClick={() => ready()}
+            >
+              {pit ? "Start pit scouting" : "Ready · claim team"}
+              <ArrowRight />
+            </Button>
+          )}
         </CardContent>
       </Card>
       {pit ? (
@@ -393,9 +622,120 @@ export default function Scouting({
           </CardContent>
         </Card>
       ) : (
-        <Todo title="Shared Ready queue">
-          Server claims, lead overrides, and assignment delivery.
-        </Todo>
+        <>
+          {session.activeMatch && (
+            <Card>
+              <CardHeader className="flex-row items-center justify-between gap-3">
+                <CardTitle>
+                  Active match · {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+                </CardTitle>
+                <span className="pill border-emerald-500/40 text-emerald-300">
+                  {activeAssignments.length} scouting
+                </span>
+              </CardHeader>
+              <CardContent>
+                <ul className="space-y-2">
+                  {activeAssignments.map(([uid, info]) => (
+                    <li
+                      key={uid}
+                      className={`flex items-center justify-between gap-3 rounded border p-3 ${
+                        uid === user ? "border-primary/60 bg-primary/10" : "border-border bg-secondary/40"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="min-w-14 px-2.5 py-1 rounded border border-border bg-secondary text-center text-sm font-semibold tabular-nums">
+                          {info.team}
+                        </div>
+                        <span className="text-sm font-medium">{info.name}</span>
+                        {uid === user && (
+                          <span className="pill border-primary/50 text-primary">You</span>
+                        )}
+                      </div>
+                      <span className="pill">Scouting</span>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-3">
+              <CardTitle>Shared queue</CardTitle>
+              <span className="pill">{session.queue.length} queued</span>
+            </CardHeader>
+            <CardContent>
+              {session.queue.length ? (
+                <ul className="space-y-2">
+                  {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam], index) => {
+                    const isMine = uid === user;
+                    const queuedMatch = session.schedule.find((item) =>
+                      matchMatchesQueue(item, queuedMatchKey),
+                    );
+                    const teamIndex = queuedMatch?.teams.indexOf(queuedTeam) ?? -1;
+                    const allianceClass =
+                      teamIndex >= 0 && teamIndex < 3
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                        : teamIndex >= 3
+                          ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                          : "border-border bg-secondary text-foreground";
+                    const isNextMatch =
+                      !!nextQueueMatch &&
+                      (queuedMatch
+                        ? queuedMatch.id === nextQueueMatch.id
+                        : queuedMatchKey === nextQueueMatchId);
+                    return (
+                      <li
+                        key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded border p-3 ${
+                          isMine
+                            ? "border-primary/60 bg-primary/10"
+                            : "border-border bg-secondary/40"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-xs font-mono text-muted-foreground w-6">
+                            #{index + 1}
+                          </span>
+                          <div
+                            className={`min-w-14 px-2.5 py-1.5 rounded border text-center text-sm font-semibold tabular-nums ${allianceClass}`}
+                          >
+                            {queuedTeam}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium truncate">{scoutName}</span>
+                              {isMine && (
+                                <span className="pill border-primary/50 text-primary">You</span>
+                              )}
+                              {isNextMatch && (
+                                <span className="pill border-emerald-500/40 text-emerald-300">
+                                  Next match
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-muted-foreground flex flex-wrap gap-2 mt-0.5">
+                              <span>
+                                {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}
+                              </span>
+                              <span>·</span>
+                              <span className="font-mono" title={uid}>
+                                {uid.slice(0, 8)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="empty">
+                  No one is in the queue yet.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </>
       )}
     </div>
   );

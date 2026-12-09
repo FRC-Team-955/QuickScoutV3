@@ -37,6 +37,23 @@ export type Draft = {
   ownerUid: string;
 };
 export type Report = Draft & { scoutId: string; scoutName: string; submittedAt: number };
+export type QueueEntry = [uid: string, name: string, match: string, team: number];
+export type ActiveMatch = {
+  id: string;
+  matchId: string;
+  startedAt: number;
+  startedBy: string;
+  startedByName: string;
+  assignments: Record<string, { team: number; name: string }>;
+};
+export type PublishedSchedule = {
+  eventKey: string;
+  eventName: string;
+  matches: Match[];
+  teams: { number: number; name: string }[];
+  preferredMatchId?: string;
+  updatedAt: number;
+};
 export type Session = {
   schemaVersion: 1;
   scoutId: string;
@@ -45,10 +62,13 @@ export type Session = {
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
   schedule: Match[];
-  queue: String[];
+  queue: QueueEntry[];
+  activeMatch?: ActiveMatch | null;
+  lastStartedMatchId?: string;
+  preferredMode?: Exclude<Mode, "pit">;
   draft: Draft | null;
   reports: Report[];
-  outbox: [] | null;
+  outbox: string[];
   eventKey: string;
   homeTeam: number;
   events: Record<string, EventData>;
@@ -71,6 +91,8 @@ export const initialSession = (): Session => ({
     { id: "demo-qm3", number: 3, teams: [997, 2046, 749, 955, 1540, 2471] },
   ],
   queue: [],
+  activeMatch: null,
+  preferredMode: "objective",
   draft: null,
   reports: [],
   outbox: [],
@@ -83,8 +105,85 @@ export const initialSession = (): Session => ({
   nexusKeys: {},
 });
 
-// Local suggestion only. Exclusive claims belong on the server.
-export function suggestTeam(session: Session, match: Match, mode: Mode): number | null {
+export function assignQueueSlots(
+  participants: { uid: string; name: string }[],
+  schedule: Match[],
+  preferredMatchId?: string,
+  activeMatchId?: string | null,
+): QueueEntry[] {
+  if (!participants.length || !schedule.length) return [];
+  const prefIndex = preferredMatchId
+    ? schedule.findIndex((match) => match.id === preferredMatchId)
+    : -1;
+  const unplayedIndex = schedule.findIndex(
+    (match) => (match.redScore ?? -1) < 0 || (match.blueScore ?? -1) < 0,
+  );
+  const startIndex = prefIndex >= 0 ? prefIndex : unplayedIndex >= 0 ? unplayedIndex : 0;
+  const upcoming = schedule.slice(startIndex).filter((match) => match.id !== activeMatchId);
+  const slots: { matchId: string; team: number }[] = [];
+  for (const match of upcoming) {
+    for (const team of match.teams) {
+      if (Number.isInteger(team) && team > 0) slots.push({ matchId: match.id, team });
+    }
+  }
+  const entries: QueueEntry[] = [];
+  for (let i = 0; i < participants.length && i < slots.length; i++) {
+    entries.push([participants[i].uid, participants[i].name, slots[i].matchId, slots[i].team]);
+  }
+  return entries;
+}
+
+export function applyPublishedSchedule(session: Session, published: PublishedSchedule): Session {
+  const existingEvent = session.events[published.eventKey];
+  const existingById = new Map((existingEvent?.matches ?? []).map((match) => [match.id, match]));
+  const mergedMatches = published.matches.map((match) => {
+    const local = existingById.get(match.id);
+    if (!local) return match;
+    return {
+      ...match,
+      redBreakdown: match.redBreakdown ?? local.redBreakdown,
+      blueBreakdown: match.blueBreakdown ?? local.blueBreakdown,
+    };
+  });
+  const nextEvent: EventData = {
+    key: published.eventKey,
+    name: published.eventName || existingEvent?.name || published.eventKey,
+    updatedAt: published.updatedAt || existingEvent?.updatedAt || Date.now(),
+    matches: mergedMatches,
+    teams: published.teams.length ? published.teams : (existingEvent?.teams ?? []),
+    webcasts: existingEvent?.webcasts ?? [],
+    officialOprs: existingEvent?.officialOprs ?? {},
+    warnings: existingEvent?.warnings ?? [],
+  };
+  return {
+    ...session,
+    eventKey: published.eventKey,
+    schedule: mergedMatches,
+    preferredMatchId: mergedMatches.some((match) => match.id === published.preferredMatchId)
+      ? published.preferredMatchId
+      : undefined,
+    events: {
+      ...session.events,
+      [published.eventKey]: nextEvent,
+    },
+  };
+}
+
+export function matchMatchesQueue(match: Match, queueMatch: string): boolean {
+  const needle = queueMatch.trim().toLowerCase();
+  if (!needle) return false;
+  if (match.id.toLowerCase() === needle) return true;
+  if (match.label && match.label.toLowerCase() === needle) return true;
+  if (
+    (match.level ?? "qm") === "qm" &&
+    (needle === String(match.number) || needle === `qual ${match.number}` || needle === `qm${match.number}`)
+  )
+    return true;
+  return match.id.toLowerCase().endsWith(`_${needle}`);
+}
+
+// Local suggestion with optional shared queue awareness. Exclusive server claims belong in transactions.
+export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: string): number | null {
   if (match.teams.length !== 6 || match.teams.some((team) => !Number.isInteger(team) || team < 1))
     return null;
   const observed = new Set(
@@ -97,9 +196,28 @@ export function suggestTeam(session: Session, match: Match, mode: Mode): number 
       )
       .map((report) => report.team),
   );
+  if (uid) {
+    const mine = session.queue.find(
+      ([entryUid, , entryMatch, entryTeam]) =>
+        entryUid === uid &&
+        matchMatchesQueue(match, entryMatch) &&
+        match.teams.includes(entryTeam) &&
+        !observed.has(entryTeam),
+    );
+    if (mine) return mine[3];
+  }
+  const queuedByOthers = new Set(
+    session.queue
+      .filter(([entryUid, , entryMatch]) => entryUid !== uid && matchMatchesQueue(match, entryMatch))
+      .map(([, , , entryTeam]) => entryTeam),
+  );
   const offset = Array.from(session.scoutId + match.id).reduce((sum, char) => sum + char.charCodeAt(0), 0);
   const ordered = match.teams.map((_, index) => match.teams[(index + offset) % match.teams.length]);
-  return ordered.find((team) => !observed.has(team)) ?? null;
+  return (
+    ordered.find((team) => !observed.has(team) && !queuedByOthers.has(team)) ??
+    ordered.find((team) => !observed.has(team)) ??
+    null
+  );
 }
 
 export function submitDraft(session: Session, now = Date.now()): Session {
