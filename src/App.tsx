@@ -74,8 +74,19 @@ export default function App() {
       queue: parsed.queue,
       activeMatch: parsed.activeMatch,
     };
+    if (
+      parsed.collectionMode &&
+      parsed.collectionMode.updatedAt > (next.offlineUpdatedAt ?? 0)
+    ) {
+      next = {
+        ...next,
+        offline: parsed.collectionMode.offline,
+        offlineUpdatedAt: parsed.collectionMode.updatedAt,
+      };
+    }
     const myAssignment = parsed.activeMatch?.assignments?.[uid];
     if (
+      !next.offline &&
       myAssignment &&
       !next.draft &&
       next.lastStartedMatchId !== parsed.activeMatch!.id
@@ -85,7 +96,7 @@ export default function App() {
         lastStartedMatchId: parsed.activeMatch!.id,
         draft: {
           id: crypto.randomUUID(),
-          mode: next.preferredMode ?? "objective",
+          mode: myAssignment.mode ?? "objective",
           eventKey: next.eventKey,
           matchId: parsed.activeMatch!.matchId,
           team: myAssignment.team,
@@ -99,9 +110,9 @@ export default function App() {
 
   useEffect(() => {
     if (!sessionReady) return;
-    const request = network && !session?.offline ? enableNetwork(db) : disableNetwork(db);
+    const request = network ? enableNetwork(db) : disableNetwork(db);
     void request.catch(() => setMessage("Could not change Firebase network mode."));
-  }, [network, session?.offline, sessionReady]);
+  }, [network, sessionReady]);
 
   useEffect(() => {
     if (!user || !sessionReady) return;
@@ -125,7 +136,7 @@ export default function App() {
       }
     }
 
-    if (!network || session?.offline) {
+    if (!network) {
       useSavedRole();
       return () => { cancelled = true; };
     }
@@ -148,7 +159,7 @@ export default function App() {
     }
     void checkRole();
     return () => { cancelled = true; };
-  }, [user, network, session?.offline, sessionReady, roleRetry, change]);
+  }, [user, network, sessionReady, roleRetry, change]);
 
   useEffect(() => {
     if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
@@ -254,26 +265,51 @@ export default function App() {
     };
   }, [user, sessionReady, accountAuthorized, network, session?.offline]);
 
+  useEffect(() => {
+    if (!user || !sessionReady || !accountAuthorized || !network || !session?.offline) return;
+    const account = user;
+    let cancelled = false;
+
+    async function opportunisticSync() {
+      if (cancelled || document.visibilityState === "hidden") return;
+      await syncAll(account, { quiet: true });
+    }
+
+    void opportunisticSync();
+    const interval = setInterval(() => {
+      void opportunisticSync();
+    }, 45000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void opportunisticSync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, sessionReady, accountAuthorized, network, session?.offline]);
+
   const outboxKey = session?.outbox.join(",") ?? "";
   useEffect(() => {
-    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline || !outboxKey)
+    if (!user || !sessionReady || !accountAuthorized || !network || !outboxKey)
       return;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const account = user;
 
     async function runAutoUpload() {
-      const ok = await uploadAll(account);
+      const quiet = !!sessionRef.current?.offline;
+      const ok = await uploadAll(account, { quiet });
       if (
         !cancelled &&
         !ok &&
         navigator.onLine &&
-        !sessionRef.current?.offline &&
         (sessionRef.current?.outbox.length ?? 0) > 0
       ) {
         retryTimer = setTimeout(() => {
           if (!cancelled) void runAutoUpload();
-        }, 15000);
+        }, quiet ? 30000 : 15000);
       }
     }
 
@@ -339,8 +375,7 @@ useEffect(() => {
   }
 
   function canTransfer(uid: string) {
-    return navigator.onLine && !!sessionRef.current && !sessionRef.current.offline
-      && auth.currentUser?.uid === uid;
+    return navigator.onLine && !!sessionRef.current && auth.currentUser?.uid === uid;
   }
 
   function hasReportUpdates(current: Session, incoming: Report[], removedIds?: Set<string>) {
@@ -380,15 +415,15 @@ useEffect(() => {
     return (sessionRef.current?.outbox.length ?? 0) === 0;
   }
 
-  async function uploadAll(account: User): Promise<boolean> {
+  async function uploadAll(account: User, opts?: { quiet?: boolean }): Promise<boolean> {
     if (transferBusy.current || !canTransfer(account.uid)) return false;
     transferBusy.current = true;
     setUploadBusy(true);
-    setMessage("");
+    if (!opts?.quiet) setMessage("");
     try {
       return await drainOutbox(account);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (!opts?.quiet) setMessage(error instanceof Error ? error.message : String(error));
       return false;
     } finally {
       transferBusy.current = false;
@@ -409,7 +444,7 @@ useEffect(() => {
         // Skip malformed documents without blocking sync for valid reports.
       }
     }
-    await change((current) => (current.offline ? current : mergeDownloadedReports(current, reports)));
+    await change((current) => mergeDownloadedReports(current, reports));
   }
 
   async function pullQueue(account: User) {
@@ -417,15 +452,15 @@ useEffect(() => {
     if (!canTransfer(account.uid)) return;
     setLastServerContact(Date.now());
     const data = snapshot.data();
-    await change((current) => (current.offline ? current : applyLiveQueueDoc(current, data, account.uid)));
+    await change((current) => applyLiveQueueDoc(current, data, account.uid));
   }
 
-  async function syncAll(account: User) {
+  async function syncAll(account: User, opts?: { quiet?: boolean }) {
     if (transferBusy.current || !canTransfer(account.uid)) return;
     transferBusy.current = true;
     setUploadBusy(true);
     setDownloadBusy(true);
-    setMessage("");
+    if (!opts?.quiet) setMessage("");
     try {
       await drainOutbox(account);
       await downloadAllReports(account);
@@ -433,10 +468,10 @@ useEffect(() => {
       if (canTransfer(account.uid)) {
         const now = Date.now();
         setLastServerContact(now);
-        await change((current) => (current.offline ? current : { ...current, lastSync: now }));
+        await change((current) => ({ ...current, lastSync: now }));
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (!opts?.quiet) setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       transferBusy.current = false;
       setUploadBusy(false);
@@ -613,12 +648,13 @@ useEffect(() => {
               {network ? <Wifi size={15} /> : <WifiOff size={15} />}
               {network ? "Network available" : "No network"}
             </span>
-            <span>Firebase: {session.offline ? "paused" : !network ? "no network" : lastServerContact
-              ? `last reached ${new Date(lastServerContact).toLocaleTimeString()}` : "not checked"}</span>
+            <span>Firebase: {!network ? "no network" : lastServerContact
+              ? `last reached ${new Date(lastServerContact).toLocaleTimeString()}`
+              : session.offline ? "background / spotty" : "not checked"}</span>
             {usingSavedRole && <span>Using saved permissions</span>}
             <Button
                 variant="outline"
-                disabled={downloadBusy || uploadBusy || !network || session.offline}
+                disabled={downloadBusy || uploadBusy || !network}
                 onClick={() => {
                   void syncAll(user);
                 }}
@@ -784,7 +820,7 @@ useEffect(() => {
               </Button>
               <Button
                 variant="outline"
-                disabled={!session.outbox.length || uploadBusy || downloadBusy || !network || session.offline}
+                disabled={!session.outbox.length || uploadBusy || downloadBusy || !network}
                 onClick={() => {
                   void uploadAll(user);
                 }}

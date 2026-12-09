@@ -9,7 +9,7 @@ import { matchLabel } from "@/lib/tba";
 import { mergeReports, parseReports } from "@/lib/transfer";
 import { applyEvent, applyPublishedSchedule, matchMatchesQueue, type Session } from "@/lib/model";
 import { changeSession } from "@/lib/storage";
-import { endQueuedMatch, leaveSharedQueue, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
+import { endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
 import type { EventSource } from "@/lib/use-event";
 
@@ -36,6 +36,8 @@ export default function Lead({
   const [message, setMessage] = useState("");
   const [queueBusy, setQueueBusy] = useState(false);
   const [queueMessage, setQueueMessage] = useState("");
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeMessage, setModeMessage] = useState("");
   const online = network && !session.offline;
   const numbers = teams
     .split(/[,\s]+/)
@@ -56,7 +58,7 @@ export default function Lead({
     : [];
 
   async function syncPublishedSchedule(targetSession?: Session) {
-    if (!online) return;
+    if (!network) return;
     setQueueBusy(true);
     setQueueMessage("");
     try {
@@ -64,7 +66,6 @@ export default function Lead({
       const result = await publishSharedSchedule(latest);
       onServerContact?.();
       await change((current) => {
-        if (current.offline) return current;
         const withSchedule = result.scheduleState
           ? applyPublishedSchedule(current, result.scheduleState)
           : current;
@@ -80,6 +81,42 @@ export default function Lead({
       setQueueMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setQueueBusy(false);
+    }
+  }
+
+  async function pushCollectionMode(targetOffline: boolean) {
+    if (modeBusy) return;
+    setModeBusy(true);
+    setModeMessage("");
+    const localAt = Date.now();
+    await change((current) => ({
+      ...current,
+      offline: targetOffline,
+      offlineUpdatedAt: localAt,
+    }));
+    if (!network) {
+      setModeMessage("Switched locally. Connect to push this mode to scouts.");
+      setModeBusy(false);
+      return;
+    }
+    try {
+      const pushed = await publishCollectionMode(targetOffline, user);
+      onServerContact?.();
+      await change((current) => ({
+        ...current,
+        offline: pushed.offline,
+        offlineUpdatedAt: pushed.updatedAt,
+        lastSync: Date.now(),
+      }));
+      setModeMessage(
+        pushed.offline
+          ? "Offline mode pushed. Connected scouts switch now; offline scouts update on next sync."
+          : "Online mode pushed. Scouts return to live queue on next contact.",
+      );
+    } catch (error) {
+      setModeMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setModeBusy(false);
     }
   }
 
@@ -214,7 +251,7 @@ export default function Lead({
               </Button>
               <Button
                 variant="outline"
-                disabled={saving || queueBusy || !online || !session.schedule.length}
+                disabled={saving || queueBusy || !network || !session.schedule.length}
                 onClick={() => void syncPublishedSchedule(session)}
               >
                 <Share2 size={15} />
@@ -278,24 +315,41 @@ export default function Lead({
               <strong>{session.offline ? "Offline collection" : "Online collection"}</strong>
               <p>
                 {session.offline
-                  ? "Save locally. Firebase sync, API refreshes, and streams stay paused."
-                  : "Firebase sync and API refreshes available when connected."}
+                  ? "Scouts default to the local schedule without live queue or auto-start. Background push/pull still runs on spotty connections."
+                  : "Live queue, continuous sync, and API refreshes active when connected."}
               </p>
             </div>
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={() => void change((current) => ({ ...current, offline: !current.offline }))}
-            >
-              {session.offline ? "Return to online collection" : "Switch to offline collection"}
-            </Button>
-            <p className="text-sm text-muted-foreground">
-              Prototype changes apply to this device. Use the same choice on other scouts' devices until
-              event-wide delivery is implemented.
-            </p>
-            <Todo title="Event-wide offline switch">
-              Publish the lead's decision and apply it when each scout reconnects.
-            </Todo>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={saving || modeBusy}
+                onClick={() => void pushCollectionMode(!session.offline)}
+              >
+                {modeBusy
+                  ? "Updating mode…"
+                  : session.offline
+                    ? network
+                      ? "Push online mode to everyone"
+                      : "Switch to online collection"
+                    : network
+                      ? "Push offline mode to everyone"
+                      : "Switch to offline collection"}
+              </Button>
+              {network && (
+                <Button
+                  variant="ghost"
+                  disabled={saving || modeBusy}
+                  onClick={() => void pushCollectionMode(session.offline)}
+                >
+                  Re-push current mode
+                </Button>
+              )}
+            </div>
+            {modeMessage && (
+              <p role="status" className="notice">
+                {modeMessage}
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -459,12 +513,12 @@ export default function Lead({
                 onClick={() => void handleStartMatch()}
               >
                 <Play size={15} />
-                Start match ({Math.min(6, session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length)} scouts)
+                Start match ({session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length} scouts)
               </Button>
             )}
             <Button
               variant="outline"
-              disabled={!online || saving || queueBusy || !session.schedule.length}
+              disabled={!network || saving || queueBusy || !session.schedule.length}
               onClick={() => void syncPublishedSchedule(session)}
             >
               <Share2 size={15} />
@@ -491,7 +545,11 @@ export default function Lead({
                       </small>
                     </div>
                     <span className="text-sm">
-                      Team <b>{info.team}</b> · <span className="text-emerald-300">Scouting</span>
+                      Team <b>{info.team}</b> ·{" "}
+                      <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
+                        {info.mode === "subjective" ? "Subjective" : "Objective"}
+                      </span>{" "}
+                      · <span className="text-emerald-300">Scouting</span>
                     </span>
                   </li>
                 ))}
@@ -510,10 +568,11 @@ export default function Lead({
           </div>
           {session.queue.length ? (
             <ul className="space-y-2">
-              {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam], index) => {
+              {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam, entryMode, entryOptIn], index) => {
                 const queuedMatch = session.schedule.find((item) =>
                   matchMatchesQueue(item, queuedMatchKey),
                 );
+                const resolvedMode = entryMode ?? "objective";
                 return (
                   <li
                     key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
@@ -528,7 +587,19 @@ export default function Lead({
                         ({uid.slice(0, 8)})
                       </small>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`pill ${
+                          resolvedMode === "subjective"
+                            ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                            : "border-sky-500/40 text-sky-300"
+                        }`}
+                      >
+                        {resolvedMode === "subjective" ? "Subjective" : "Objective"}
+                      </span>
+                      {resolvedMode === "objective" && entryOptIn && (
+                        <span className="pill">Subj OK</span>
+                      )}
                       <span className="text-sm">
                         {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey} · Team{" "}
                         <b>{queuedTeam}</b>

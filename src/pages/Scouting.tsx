@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import { applyPublishedSchedule, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type Session } from "@/lib/model";
-import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, startQueuedMatch } from "@/lib/sync";
+import { applyPublishedSchedule, assignQueueSlots, pickOfflineMatch, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
+import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { languages } from "@/lib/translations";
 import type { ChangeSession } from "@/lib/use-session";
@@ -30,12 +30,9 @@ export default function Scouting({
   onServerContact?: () => void;
 }) {
   const [mode, setMode] = useState<Exclude<Mode, "pit">>(session.preferredMode ?? "objective");
-  const [matchId, setMatchId] = useState(
-    session.preferredMatchId ??
-      session.schedule.find((match) => !played(match))?.id ??
-      session.schedule[0]?.id ??
-      "",
-  );
+  const initialOfflinePick = pickOfflineMatch(session, session.preferredMode ?? "objective", user);
+  const [matchId, setMatchId] = useState(initialOfflinePick.match?.id ?? "");
+  const [manualMatchPicked, setManualMatchPicked] = useState(false);
   const [team, setTeam] = useState("");
   const [override, setOverride] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
@@ -53,19 +50,28 @@ export default function Scouting({
   useEffect(() => {
     setValues(draft?.values ?? {});
     setCancel(false);
+    if (!draft) setManualMatchPicked(false);
   }, [draft?.id]);
   useEffect(() => {
-    if (session.preferredMatchId) {
+    if (pit || onlineQueueMode || manualMatchPicked) return;
+    const picked = pickOfflineMatch(session, mode, user).match?.id ?? "";
+    if (picked && picked !== matchId) {
+      setMatchId(picked);
+      setOverride("");
+    }
+  }, [pit, onlineQueueMode, manualMatchPicked, session.eventKey, session.schedule, session.reports, session.preferredMatchId, mode, user]);
+  useEffect(() => {
+    if (session.preferredMatchId && onlineQueueMode) {
       setMatchId(session.preferredMatchId);
       setOverride("");
     }
-  }, [session.preferredMatchId]);
+  }, [session.preferredMatchId, onlineQueueMode]);
   useEffect(() => {
     if (!session.schedule.some((match) => match.id === matchId)) {
-      setMatchId(session.schedule[0]?.id ?? "");
+      setMatchId(pickOfflineMatch(session, mode, user).match?.id ?? session.schedule[0]?.id ?? "");
       setOverride("");
     }
-  }, [session.eventKey, session.schedule, matchId]);
+  }, [session.eventKey, session.schedule, matchId, mode, user]);
 
   function update(key: string, value: ValueUpdate) {
     setValues((current) => ({
@@ -120,7 +126,22 @@ export default function Scouting({
     }
     setQueueBusy(true);
     try {
-      const result = await joinSharedQueue(session, user);
+      const result = await joinSharedQueue(session, user, !!session.allowSubjective);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleToggleSubjective(nextAllow: boolean) {
+    setQueueError("");
+    await change((current) => ({ ...current, allowSubjective: nextAllow }));
+    if (!onlineQueueMode || !myQueueEntry || queueBusy) return;
+    setQueueBusy(true);
+    try {
+      const result = await updateQueueSubjectivePreference(session, user, nextAllow);
       await applyQueueResult(result);
     } catch (error) {
       setQueueError(error instanceof Error ? error.message : String(error));
@@ -422,17 +443,41 @@ export default function Scouting({
     );
   }
 
+  const offlinePick = !pit && !onlineQueueMode ? pickOfflineMatch(session, mode, user) : null;
   const match = session.schedule.find((match) => match.id === matchId);
   const suggested = match ? suggestTeam(session, match, mode, user) : null;
   const myQueueIndex = !pit
     ? session.queue.findIndex(([entryUid]) => entryUid === user)
     : -1;
   const myQueueEntry = myQueueIndex >= 0 ? session.queue[myQueueIndex] : undefined;
+  const myQueueMode: QueueMode = myQueueEntry?.[4] ?? "objective";
   const myQueuedMatch = myQueueEntry
     ? session.schedule.find((item) => matchMatchesQueue(item, myQueueEntry[2]))
     : undefined;
   const mySlotIndex =
     myQueueEntry && myQueuedMatch ? myQueuedMatch.teams.indexOf(myQueueEntry[3]) : -1;
+  const allowSubjective = !!session.allowSubjective;
+  const previewEntry =
+    onlineQueueMode && !myQueueEntry && session.schedule.length
+      ? assignQueueSlots(
+          [
+            ...session.queue.map(([uid, name, , , entryMode, entryOptIn]) => ({
+              uid,
+              name,
+              allowSubjective: entryOptIn ?? entryMode === "subjective",
+            })),
+            { uid: user, name: session.name.trim() || "You", allowSubjective },
+          ],
+          session.schedule,
+          session.preferredMatchId,
+          session.activeMatch?.matchId,
+        ).find(([uid]) => uid === user)
+      : undefined;
+  const previewMatch = previewEntry
+    ? session.schedule.find((item) => matchMatchesQueue(item, previewEntry[2]))
+    : undefined;
+  const previewSlotIndex =
+    previewEntry && previewMatch ? previewMatch.teams.indexOf(previewEntry[3]) : -1;
   const nextQueueMatchId = session.queue[0]?.[2];
   const nextQueueMatch = nextQueueMatchId
     ? session.schedule.find((item) => matchMatchesQueue(item, nextQueueMatchId))
@@ -522,65 +567,123 @@ export default function Scouting({
             </label>
           ) : (
             <>
-              <div className="segmented">
-                {(["objective", "subjective"] as const).map((item) => (
-                  <button
-                    key={item}
-                    aria-pressed={mode === item}
-                    onClick={() => {
-                      setMode(item);
-                      setOverride("");
-                      void change((current) => ({ ...current, preferredMode: item }));
-                    }}
-                  >
-                    {item === "objective"
-                      ? "Objective · counts"
-                      : "Subjective · observations"}
-                  </button>
-                ))}
-              </div>
+              {!onlineQueueMode && (
+                <div className="segmented">
+                  {(["objective", "subjective"] as const).map((item) => (
+                    <button
+                      key={item}
+                      aria-pressed={mode === item}
+                      onClick={() => {
+                        setMode(item);
+                        setOverride("");
+                        void change((current) => ({ ...current, preferredMode: item }));
+                      }}
+                    >
+                      {item === "objective"
+                        ? "Objective · counts"
+                        : "Subjective · observations"}
+                    </button>
+                  ))}
+                </div>
+              )}
               {onlineQueueMode ? (
-                <div className="assignment">
-                  <span>
-                    {myQueueEntry
-                      ? `Queue position #${myQueueIndex + 1}`
-                      : session.activeMatch
-                        ? `${activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId} in progress`
-                        : nextQueueMatch
-                          ? `Next match · ${matchLabel(nextQueueMatch)}`
-                          : "Queue status"}
-                  </span>
-                  <strong>
-                    {myQueueEntry
-                      ? `Team ${myQueueEntry[3]}`
-                      : nextQueueMatch
-                        ? `${nextMatchCount} / ${nextQueueMatch.teams.length || 6} slotted`
-                        : "Waiting for schedule"}
-                  </strong>
-                  {myQueueEntry && myQueuedMatch && (
-                    <div className="alliance-line">
-                      {myQueuedMatch.teams.map((number, index) => (
+                <>
+                  <label className="report flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 accent-primary"
+                      checked={allowSubjective}
+                      disabled={saving || queueBusy}
+                      onChange={(event) => void handleToggleSubjective(event.target.checked)}
+                    />
+                    <span className="space-y-1">
+                      <strong className="block text-sm text-foreground">
+                        Willing to do subjective scouting
+                      </strong>
+                      <small className="block text-xs text-muted-foreground">
+                        Slots 1–6 in a match always scout Objective. If you opt in and are in slot 7+,
+                        you can be pulled into the current match for Subjective instead of waiting for
+                        the next match.
+                      </small>
+                    </span>
+                  </label>
+                  <div className="assignment">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>
+                        {myQueueEntry
+                          ? `Queue position #${myQueueIndex + 1}`
+                          : previewEntry
+                            ? "If you join now"
+                            : session.activeMatch
+                              ? `${activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId} in progress`
+                              : nextQueueMatch
+                                ? `Next match · ${matchLabel(nextQueueMatch)}`
+                                : "Queue status"}
+                      </span>
+                      {(myQueueEntry || previewEntry) && (
                         <span
-                          key={`${index}-${number}`}
-                          className={`${index < 3 ? "red-team" : "blue-team"} ${
-                            number === myQueueEntry[3] ? "ring-1 ring-primary" : "opacity-60"
+                          className={`pill ${
+                            (myQueueEntry ? myQueueMode : previewEntry?.[4]) === "subjective"
+                              ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                              : "border-sky-500/40 text-sky-300"
                           }`}
                         >
-                          {number}
+                          {(myQueueEntry ? myQueueMode : previewEntry?.[4]) === "subjective"
+                            ? "Subjective"
+                            : "Objective"}
                         </span>
-                      ))}
+                      )}
                     </div>
-                  )}
-                  <p>
-                    {myQueueEntry
-                      ? `Assigned ${myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}${
-                          mySlotIndex >= 0
-                            ? ` (${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`})`
-                            : ""
-                        }. Scouting opens automatically when lead starts the match.`
-                      : "Join the queue to claim the next open slot across upcoming matches."}
-                  </p>
-                </div>
+                    <strong>
+                      {myQueueEntry
+                        ? `Team ${myQueueEntry[3]} · ${myQueueMode === "subjective" ? "Subjective" : "Objective"}`
+                        : previewEntry
+                          ? `Team ${previewEntry[3]} · ${previewEntry[4] === "subjective" ? "Subjective" : "Objective"}`
+                          : nextQueueMatch
+                            ? `${nextMatchCount} slotted`
+                            : "Waiting for schedule"}
+                    </strong>
+                    {myQueueEntry && myQueuedMatch && (
+                      <div className="alliance-line">
+                        {myQueuedMatch.teams.map((number, index) => (
+                          <span
+                            key={`${index}-${number}`}
+                            className={`${index < 3 ? "red-team" : "blue-team"} ${
+                              number === myQueueEntry[3] ? "ring-1 ring-primary" : "opacity-60"
+                            }`}
+                          >
+                            {number}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p>
+                      {myQueueEntry
+                        ? `You will scout ${myQueueMode === "subjective" ? "Subjective" : "Objective"} for Team ${myQueueEntry[3]} in ${
+                            myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]
+                          }${
+                            mySlotIndex >= 0
+                              ? ` (${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`})`
+                              : ""
+                          }${
+                            myQueueMode === "subjective"
+                              ? " (pulled in from slot 7+ after Objective filled)."
+                              : "."
+                          } Scouting opens automatically when lead starts the match.`
+                        : previewEntry
+                          ? `Next open slot: ${previewMatch ? matchLabel(previewMatch) : previewEntry[2]}${
+                              previewSlotIndex >= 0
+                                ? ` (${previewSlotIndex < 3 ? `Red ${previewSlotIndex + 1}` : `Blue ${previewSlotIndex - 2}`})`
+                                : ""
+                            } · ${
+                              previewEntry[4] === "subjective"
+                                ? "pulled into Subjective because Objective slots 1–6 are filled."
+                                : "Objective coverage."
+                            }`
+                          : "Join the queue to claim the next open slot across upcoming matches."}
+                    </p>
+                  </div>
+                </>
               ) : (
                 <>
                   <label className="block space-y-2 max-w-md">
@@ -590,6 +693,7 @@ export default function Scouting({
                       value={matchId}
                       onChange={(event) => {
                         setMatchId(event.target.value);
+                        setManualMatchPicked(true);
                         setOverride("");
                       }}
                     >
@@ -620,7 +724,15 @@ export default function Scouting({
                       ))}
                     </div>
                     <p>
-                      Offline mode: balanced locally using your scout ID and saved reports.
+                      {match?.time
+                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · `
+                        : ""}
+                      {offlinePick?.match?.id === match?.id && offlinePick?.reason === "time"
+                        ? "Matched to local schedule time · prioritized for even team coverage."
+                        : offlinePick?.match?.id === match?.id && offlinePick?.reason === "sequence"
+                          ? "Next match after your last report · prioritized for even team coverage."
+                          : "Offline mode: balanced locally for even team coverage across the schedule."}
+                      {session.offline ? " Background push/pull still runs on spotty connections." : ""}
                     </p>
                   </div>
                   <details className="text-sm text-muted-foreground">
@@ -708,6 +820,17 @@ export default function Scouting({
                     Select a match and team manually to start scouting without waiting for the queue.
                   </p>
                   <div className="form-grid">
+                    <label className="block space-y-2">
+                      Mode
+                      <select
+                        className="field"
+                        value={mode}
+                        onChange={(event) => setMode(event.target.value as QueueMode)}
+                      >
+                        <option value="objective">Objective · counts</option>
+                        <option value="subjective">Subjective · observations</option>
+                      </select>
+                    </label>
                     <label className="block space-y-2">
                       Match
                       <select
@@ -815,7 +938,7 @@ export default function Scouting({
             )}
           </CardContent>
         </Card>
-      ) : (
+      ) : onlineQueueMode ? (
         <>
           {session.activeMatch && (
             <Card>
@@ -841,6 +964,15 @@ export default function Scouting({
                           {info.team}
                         </div>
                         <span className="text-sm font-medium">{info.name}</span>
+                        <span
+                          className={`pill ${
+                            info.mode === "subjective"
+                              ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                              : "border-sky-500/40 text-sky-300"
+                          }`}
+                        >
+                          {info.mode === "subjective" ? "Subjective" : "Objective"}
+                        </span>
                         {uid === user && (
                           <span className="pill border-primary/50 text-primary">You</span>
                         )}
@@ -860,7 +992,7 @@ export default function Scouting({
             <CardContent>
               {session.queue.length ? (
                 <ul className="space-y-2">
-                  {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam], index) => {
+                  {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam, entryMode, entryOptIn], index) => {
                     const isMine = uid === user;
                     const queuedMatch = session.schedule.find((item) =>
                       matchMatchesQueue(item, queuedMatchKey),
@@ -877,6 +1009,7 @@ export default function Scouting({
                       (queuedMatch
                         ? queuedMatch.id === nextQueueMatch.id
                         : queuedMatchKey === nextQueueMatchId);
+                    const resolvedMode = entryMode ?? "objective";
                     return (
                       <li
                         key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
@@ -898,6 +1031,18 @@ export default function Scouting({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-sm font-medium truncate">{scoutName}</span>
+                              <span
+                                className={`pill ${
+                                  resolvedMode === "subjective"
+                                    ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                                    : "border-sky-500/40 text-sky-300"
+                                }`}
+                              >
+                                {resolvedMode === "subjective" ? "Subjective" : "Objective"}
+                              </span>
+                              {resolvedMode === "objective" && entryOptIn && (
+                                <span className="pill">Subj OK</span>
+                              )}
                               {isMine && (
                                 <span className="pill border-primary/50 text-primary">You</span>
                               )}
@@ -930,7 +1075,7 @@ export default function Scouting({
             </CardContent>
           </Card>
         </>
-      )}
+      ) : null}
     </div>
   );
 }

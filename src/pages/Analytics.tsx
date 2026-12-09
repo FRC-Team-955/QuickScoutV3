@@ -60,7 +60,7 @@ export default function Analytics({
   const [remove, setRemove] = useState("");
   const [deletingId, setDeletingId] = useState("");
   const [actionError, setActionError] = useState("");
-  const online = network && !session.offline;
+  const online = network;
 
   async function startEdit(report: Report) {
     setActionError("");

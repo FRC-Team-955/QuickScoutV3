@@ -38,14 +38,27 @@ export type Draft = {
   returnTo?: string;
 };
 export type Report = Draft & { scoutId: string; scoutName: string; submittedAt: number };
-export type QueueEntry = [uid: string, name: string, match: string, team: number];
+export type QueueMode = Exclude<Mode, "pit">;
+export type QueueEntry = [
+  uid: string,
+  name: string,
+  match: string,
+  team: number,
+  mode?: QueueMode,
+  allowSubjective?: boolean,
+];
+export type QueueParticipant = {
+  uid: string;
+  name: string;
+  allowSubjective?: boolean;
+};
 export type ActiveMatch = {
   id: string;
   matchId: string;
   startedAt: number;
   startedBy: string;
   startedByName: string;
-  assignments: Record<string, { team: number; name: string }>;
+  assignments: Record<string, { team: number; name: string; mode?: QueueMode }>;
 };
 export type PublishedSchedule = {
   eventKey: string;
@@ -55,18 +68,25 @@ export type PublishedSchedule = {
   preferredMatchId?: string;
   updatedAt: number;
 };
+export type CollectionMode = {
+  offline: boolean;
+  updatedAt: number;
+  updatedBy?: string;
+};
 export type Session = {
   schemaVersion: 1;
   scoutId: string;
   name: string;
   offline: boolean;
+  offlineUpdatedAt?: number;
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
   schedule: Match[];
   queue: QueueEntry[];
   activeMatch?: ActiveMatch | null;
   lastStartedMatchId?: string;
-  preferredMode?: Exclude<Mode, "pit">;
+  preferredMode?: QueueMode;
+  allowSubjective?: boolean;
   draft: Draft | null;
   reports: Report[];
   outbox: string[];
@@ -94,6 +114,7 @@ export const initialSession = (): Session => ({
   queue: [],
   activeMatch: null,
   preferredMode: "objective",
+  allowSubjective: false,
   draft: null,
   reports: [],
   outbox: [],
@@ -107,7 +128,7 @@ export const initialSession = (): Session => ({
 });
 
 export function assignQueueSlots(
-  participants: { uid: string; name: string }[],
+  participants: QueueParticipant[],
   schedule: Match[],
   preferredMatchId?: string,
   activeMatchId?: string | null,
@@ -120,17 +141,44 @@ export function assignQueueSlots(
     (match) => (match.redScore ?? -1) < 0 || (match.blueScore ?? -1) < 0,
   );
   const startIndex = prefIndex >= 0 ? prefIndex : unplayedIndex >= 0 ? unplayedIndex : 0;
-  const upcoming = schedule.slice(startIndex).filter((match) => match.id !== activeMatchId);
-  const slots: { matchId: string; team: number }[] = [];
+  const upcoming = schedule
+    .slice(startIndex)
+    .filter((match) => match.id !== activeMatchId && match.teams.some((team) => Number.isInteger(team) && team > 0));
+  if (!upcoming.length) return [];
+
+  const entries: QueueEntry[] = [];
+  let remaining = [...participants];
+
   for (const match of upcoming) {
-    for (const team of match.teams) {
-      if (Number.isInteger(team) && team > 0) slots.push({ matchId: match.id, team });
+    if (!remaining.length) break;
+    const validTeams = match.teams.filter((team) => Number.isInteger(team) && team > 0);
+    if (!validTeams.length) continue;
+
+    // First fill up to 6 Objective slots strictly from the head of the queue.
+    const objCount = Math.min(validTeams.length, remaining.length);
+    for (let i = 0; i < objCount; i++) {
+      const p = remaining[i];
+      entries.push([p.uid, p.name, match.id, validTeams[i], "objective", !!p.allowSubjective]);
+    }
+    remaining = remaining.slice(objCount);
+
+    // Only after all Objective slots of this match are taken (slot 7+ onward) pull willing scouts for Subjective.
+    if (objCount === validTeams.length && remaining.length > 0) {
+      const subjIndices: number[] = [];
+      for (let i = 0; i < remaining.length && subjIndices.length < validTeams.length; i++) {
+        if (remaining[i].allowSubjective) subjIndices.push(i);
+      }
+      if (subjIndices.length) {
+        const picked = new Set(subjIndices);
+        subjIndices.forEach((idx, slot) => {
+          const p = remaining[idx];
+          entries.push([p.uid, p.name, match.id, validTeams[slot], "subjective", true]);
+        });
+        remaining = remaining.filter((_, idx) => !picked.has(idx));
+      }
     }
   }
-  const entries: QueueEntry[] = [];
-  for (let i = 0; i < participants.length && i < slots.length; i++) {
-    entries.push([participants[i].uid, participants[i].name, slots[i].matchId, slots[i].team]);
-  }
+
   return entries;
 }
 
@@ -183,21 +231,119 @@ export function matchMatchesQueue(match: Match, queueMatch: string): boolean {
   return match.id.toLowerCase().endsWith(`_${needle}`);
 }
 
-// Local suggestion with optional shared queue awareness. Exclusive server claims belong in transactions.
+export type OfflineMatchReason = "sequence" | "time" | "preferred" | "next" | "fallback";
+
+export function pickOfflineMatch(
+  session: Session,
+  mode: Mode,
+  uid?: string,
+  nowMs = Date.now(),
+): { match: Match | null; reason: OfflineMatchReason } {
+  const schedule = session.schedule;
+  if (!schedule.length) return { match: null, reason: "fallback" };
+
+  const eventReportsForMode = session.reports.filter(
+    (report) => report.mode === mode && (report.eventKey ?? "demo") === session.eventKey && !!report.matchId,
+  );
+  const myMatchIds = new Set<string>();
+  const observedByMatch = new Map<string, Set<number>>();
+  let latestMyReport: Report | null = null;
+
+  for (const report of eventReportsForMode) {
+    const matchId = report.matchId!;
+    const set = observedByMatch.get(matchId) ?? new Set<number>();
+    set.add(report.team);
+    observedByMatch.set(matchId, set);
+
+    if (report.scoutId === session.scoutId || (uid && report.ownerUid === uid)) {
+      myMatchIds.add(matchId);
+      if (!latestMyReport || report.submittedAt > latestMyReport.submittedAt) {
+        latestMyReport = report;
+      }
+    }
+  }
+
+  const isPlayed = (match: Match) => (match.redScore ?? -1) >= 0 && (match.blueScore ?? -1) >= 0;
+  const isEligible = (match: Match) => {
+    if (isPlayed(match) || myMatchIds.has(match.id)) return false;
+    const observed = observedByMatch.get(match.id);
+    if (observed && match.teams.length > 0 && match.teams.every((team) => observed.has(team))) {
+      return false;
+    }
+    return true;
+  };
+
+  const eligible = schedule.filter(isEligible);
+  const nowSec = nowMs / 1000;
+
+  // 1. If the scout submitted a match report recently (<= 25 min), advance to the next match in order
+  //    so behind-schedule events stay aligned without skipping unplayed matches.
+  if (latestMyReport && nowMs - latestMyReport.submittedAt <= 25 * 60 * 1000) {
+    const latestIdx = schedule.findIndex((match) => match.id === latestMyReport!.matchId);
+    if (latestIdx >= 0) {
+      const nextSeq = schedule.slice(latestIdx + 1).find(isEligible);
+      if (
+        nextSeq &&
+        (!nextSeq.time || Math.abs(nextSeq.time - nowSec) <= 4 * 60 * 60)
+      ) {
+        return { match: nextSeq, reason: "sequence" };
+      }
+    }
+  }
+
+  // 2. Otherwise pick the match at a reasonable current time (-60 min to +90 min around now).
+  const timed = eligible.filter(
+    (match) =>
+      typeof match.time === "number" &&
+      Number.isFinite(match.time) &&
+      match.time >= nowSec - 60 * 60 &&
+      match.time <= nowSec + 90 * 60,
+  );
+  if (timed.length) {
+    let best = timed[0];
+    let bestPenalty = Infinity;
+    for (const candidate of timed) {
+      const delta = candidate.time! - nowSec;
+      const penalty = delta >= -3 * 60 ? Math.abs(delta) : Math.abs(delta) + 12 * 60;
+      if (penalty < bestPenalty) {
+        best = candidate;
+        bestPenalty = penalty;
+      }
+    }
+    return { match: best, reason: "time" };
+  }
+
+  // 3. Fall back to preferredMatchId or sequential unplayed match when timestamps are absent/stale.
+  if (session.preferredMatchId) {
+    const preferred = eligible.find((match) => match.id === session.preferredMatchId);
+    if (preferred) return { match: preferred, reason: "preferred" };
+  }
+  if (eligible.length) return { match: eligible[0], reason: "next" };
+
+  const unplayed = schedule.find((match) => !isPlayed(match));
+  return { match: unplayed ?? schedule[0], reason: "fallback" };
+}
+
+function fnv1a(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+// Local suggestion balancing match coverage, event-wide team coverage, and scout spread.
 export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: string): number | null {
   if (match.teams.length !== 6 || match.teams.some((team) => !Number.isInteger(team) || team < 1))
     return null;
-  const observed = new Set(
-    session.reports
-      .filter(
-        (report) =>
-          report.matchId === match.id &&
-          report.mode === mode &&
-          (report.eventKey ?? "demo") === session.eventKey,
-      )
-      .map((report) => report.team),
+  const eventReports = session.reports.filter(
+    (report) => report.mode === mode && (report.eventKey ?? "demo") === session.eventKey,
   );
-  if (uid) {
+  const observed = new Set(
+    eventReports.filter((report) => report.matchId === match.id).map((report) => report.team),
+  );
+  if (uid && !session.offline) {
     const mine = session.queue.find(
       ([entryUid, , entryMatch, entryTeam]) =>
         entryUid === uid &&
@@ -207,18 +353,30 @@ export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: st
     );
     if (mine) return mine[3];
   }
-  const queuedByOthers = new Set(
-    session.queue
-      .filter(([entryUid, , entryMatch]) => entryUid !== uid && matchMatchesQueue(match, entryMatch))
-      .map(([, , , entryTeam]) => entryTeam),
-  );
-  const offset = Array.from(session.scoutId + match.id).reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  const ordered = match.teams.map((_, index) => match.teams[(index + offset) % match.teams.length]);
-  return (
-    ordered.find((team) => !observed.has(team) && !queuedByOthers.has(team)) ??
-    ordered.find((team) => !observed.has(team)) ??
-    null
-  );
+  const queuedByOthers = session.offline
+    ? new Set<number>()
+    : new Set(
+        session.queue
+          .filter(([entryUid, , entryMatch]) => entryUid !== uid && matchMatchesQueue(match, entryMatch))
+          .map(([, , , entryTeam]) => entryTeam),
+      );
+  const teamCounts = new Map<number, number>();
+  for (const report of eventReports) {
+    teamCounts.set(report.team, (teamCounts.get(report.team) ?? 0) + 1);
+  }
+  const scoutKey = uid || session.scoutId;
+  const ranked = match.teams
+    .filter((team) => !observed.has(team))
+    .sort((a, b) => {
+      const aQueued = queuedByOthers.has(a) ? 1 : 0;
+      const bQueued = queuedByOthers.has(b) ? 1 : 0;
+      if (aQueued !== bQueued) return aQueued - bQueued;
+      const aCount = teamCounts.get(a) ?? 0;
+      const bCount = teamCounts.get(b) ?? 0;
+      if (aCount !== bCount) return aCount - bCount;
+      return fnv1a(`${scoutKey}:${match.id}:${a}`) - fnv1a(`${scoutKey}:${match.id}:${b}`);
+    });
+  return ranked[0] ?? null;
 }
 
 export function submitDraft(session: Session, now = Date.now()): Session {

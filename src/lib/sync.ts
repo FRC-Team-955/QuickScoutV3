@@ -1,11 +1,14 @@
-import { deleteDoc, doc, runTransaction } from "firebase/firestore";
+import { deleteDoc, doc, runTransaction, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import {
   assignQueueSlots,
   type ActiveMatch,
+  type CollectionMode,
   type Match,
   type PublishedSchedule,
   type QueueEntry,
+  type QueueMode,
+  type QueueParticipant,
   type Report,
   type Session,
 } from "./model";
@@ -33,6 +36,10 @@ export async function deleteReportFromServer(reportId: string): Promise<void> {
   await withTimeout(deleteDoc(doc(db, "reports", reportId)));
 }
 
+function parseQueueMode(value: unknown): QueueMode {
+  return value === "subjective" ? "subjective" : "objective";
+}
+
 function parseQueueEntry(item: unknown): QueueEntry | null {
   let value = item;
   if (typeof value === "string") {
@@ -48,7 +55,9 @@ function parseQueueEntry(item: unknown): QueueEntry | null {
     const match = String(value[2] ?? "").trim();
     const team = Number(value[3]);
     if (!uid || !match || !Number.isInteger(team) || team < 1) return null;
-    return [uid, name || uid, match, team];
+    const mode = parseQueueMode(value[4]);
+    const allowSubjective = typeof value[5] === "boolean" ? value[5] : mode === "subjective";
+    return [uid, name || uid, match, team, mode, allowSubjective];
   }
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
@@ -57,9 +66,22 @@ function parseQueueEntry(item: unknown): QueueEntry | null {
     const match = String(record.match ?? record.matchId ?? "").trim();
     const team = Number(record.team);
     if (!uid || !match || !Number.isInteger(team) || team < 1) return null;
-    return [uid, name || uid, match, team];
+    const mode = parseQueueMode(record.mode);
+    const allowSubjective =
+      typeof record.allowSubjective === "boolean"
+        ? record.allowSubjective
+        : mode === "subjective";
+    return [uid, name || uid, match, team, mode, allowSubjective];
   }
   return null;
+}
+
+function toParticipants(entries: QueueEntry[]): QueueParticipant[] {
+  return entries.map(([uid, name, , , mode, allowSubjective]) => ({
+    uid,
+    name,
+    allowSubjective: allowSubjective ?? mode === "subjective",
+  }));
 }
 
 export function normalizeQueue(raw: unknown): QueueEntry[] {
@@ -133,8 +155,10 @@ function serializeScheduleState(schedule: PublishedSchedule): Record<string, unk
 
 export function parseQueueDoc(data: Record<string, unknown> | undefined): {
   queue: QueueEntry[];
+  participants: QueueParticipant[];
   activeMatch: ActiveMatch | null;
   scheduleState: PublishedSchedule | null;
+  collectionMode: CollectionMode | null;
 } {
   const queue = normalizeQueue(readQueueField(data));
   const rawActive = data?.activeMatch;
@@ -172,10 +196,49 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
       };
     }
   }
-  return { queue, activeMatch, scheduleState };
+  const rawMode = data?.collectionMode;
+  let collectionMode: CollectionMode | null = null;
+  if (rawMode && typeof rawMode === "object" && !Array.isArray(rawMode)) {
+    const m = rawMode as Record<string, unknown>;
+    if (typeof m.offline === "boolean") {
+      collectionMode = {
+        offline: m.offline,
+        updatedAt: Number(m.updatedAt ?? 0),
+        updatedBy: typeof m.updatedBy === "string" ? m.updatedBy : undefined,
+      };
+    }
+  }
+  const rawParticipants = data?.participants;
+  const participants: QueueParticipant[] = Array.isArray(rawParticipants)
+    ? rawParticipants
+        .map((item): QueueParticipant | null => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+          const p = item as Record<string, unknown>;
+          const uid = String(p.uid ?? "").trim();
+          const name = String(p.name ?? "").trim();
+          if (!uid) return null;
+          return { uid, name: name || uid, allowSubjective: !!p.allowSubjective };
+        })
+        .filter((entry): entry is QueueParticipant => entry !== null)
+    : toParticipants(queue);
+  return { queue, participants, activeMatch, scheduleState, collectionMode };
 }
 
-export async function joinSharedQueue(session: Session, uid: string) {
+export async function publishCollectionMode(offline: boolean, uid: string): Promise<CollectionMode> {
+  const collectionMode: CollectionMode = {
+    offline,
+    updatedAt: Date.now(),
+    updatedBy: uid,
+  };
+  await withTimeout(setDoc(doc(db, "queue", "test"), { collectionMode }, { merge: true }));
+  return collectionMode;
+}
+
+export async function joinSharedQueue(
+  session: Session,
+  uid: string,
+  allowSubjective = !!session.allowSubjective,
+) {
   const scoutName = session.name.trim();
   if (!scoutName) throw new Error("A scout name is required.");
 
@@ -188,12 +251,12 @@ export async function joinSharedQueue(session: Session, uid: string) {
       const preferredMatchId = parsed.scheduleState
         ? parsed.scheduleState.preferredMatchId
         : session.preferredMatchId;
-      const participants = parsed.queue.map(([entryUid, entryName]) => ({
-        uid: entryUid,
-        name: entryName,
-      }));
-      if (!participants.some((entry) => entry.uid === uid)) {
-        participants.push({ uid, name: scoutName });
+      const participants = [...parsed.participants];
+      const existingIndex = participants.findIndex((entry) => entry.uid === uid);
+      if (existingIndex >= 0) {
+        participants[existingIndex] = { uid, name: scoutName, allowSubjective };
+      } else {
+        participants.push({ uid, name: scoutName, allowSubjective });
       }
       const nextQueue = assignQueueSlots(
         participants,
@@ -204,8 +267,40 @@ export async function joinSharedQueue(session: Session, uid: string) {
       if (nextQueue.length < participants.length) {
         throw new Error("No upcoming match slots remain in the schedule.");
       }
-      transaction.set(ref, { queue: serializeQueue(nextQueue) }, { merge: true });
-      return { ...parsed, queue: nextQueue };
+      transaction.set(ref, { participants, queue: serializeQueue(nextQueue) }, { merge: true });
+      return { ...parsed, participants, queue: nextQueue };
+    }),
+  );
+}
+
+export async function updateQueueSubjectivePreference(
+  session: Session,
+  uid: string,
+  allowSubjective: boolean,
+) {
+  return withTimeout(
+    runTransaction(db, async (transaction) => {
+      const ref = doc(db, "queue", "test");
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists()) {
+        return { queue: [] as QueueEntry[], participants: [], activeMatch: null, scheduleState: null, collectionMode: null };
+      }
+      const parsed = parseQueueDoc(snapshot.data());
+      const schedule = parsed.scheduleState?.matches.length ? parsed.scheduleState.matches : session.schedule;
+      const preferredMatchId = parsed.scheduleState
+        ? parsed.scheduleState.preferredMatchId
+        : session.preferredMatchId;
+      const participants = parsed.participants.map((entry) =>
+        entry.uid === uid ? { ...entry, allowSubjective } : entry,
+      );
+      const nextQueue = assignQueueSlots(
+        participants,
+        schedule,
+        preferredMatchId,
+        parsed.activeMatch?.matchId,
+      );
+      transaction.set(ref, { participants, queue: serializeQueue(nextQueue) }, { merge: true });
+      return { ...parsed, participants, queue: nextQueue };
     }),
   );
 }
@@ -216,24 +311,26 @@ export async function leaveSharedQueue(session: Session, uid: string) {
       const ref = doc(db, "queue", "test");
       const snapshot = await transaction.get(ref);
       if (!snapshot.exists()) {
-        return { queue: [] as QueueEntry[], activeMatch: null, scheduleState: null };
+        return { queue: [] as QueueEntry[], participants: [], activeMatch: null, scheduleState: null, collectionMode: null };
       }
       const parsed = parseQueueDoc(snapshot.data());
       const schedule = parsed.scheduleState?.matches.length ? parsed.scheduleState.matches : session.schedule;
       const preferredMatchId = parsed.scheduleState
         ? parsed.scheduleState.preferredMatchId
         : session.preferredMatchId;
-      const remaining = parsed.queue
-        .filter(([entryUid]) => entryUid !== uid)
-        .map(([entryUid, entryName]) => ({ uid: entryUid, name: entryName }));
+      const remaining = parsed.participants.filter((entry) => entry.uid !== uid);
       const nextQueue = assignQueueSlots(
         remaining,
         schedule,
         preferredMatchId,
         parsed.activeMatch?.matchId,
       );
-      transaction.set(ref, { queue: serializeQueue(nextQueue) }, { merge: true });
-      return { ...parsed, queue: nextQueue };
+      transaction.set(
+        ref,
+        { participants: remaining, queue: serializeQueue(nextQueue) },
+        { merge: true },
+      );
+      return { ...parsed, participants: remaining, queue: nextQueue };
     }),
   );
 }
@@ -245,12 +342,8 @@ export async function publishSharedSchedule(session: Session) {
       const ref = doc(db, "queue", "test");
       const snapshot = await transaction.get(ref);
       const parsed = parseQueueDoc(snapshot.data());
-      const participants = parsed.queue.map(([entryUid, entryName]) => ({
-        uid: entryUid,
-        name: entryName,
-      }));
       const nextQueue = assignQueueSlots(
-        participants,
+        parsed.participants,
         published.matches,
         published.preferredMatchId,
         parsed.activeMatch?.matchId,
@@ -259,6 +352,7 @@ export async function publishSharedSchedule(session: Session) {
         ref,
         {
           scheduleState: serializeScheduleState(published),
+          participants: parsed.participants,
           queue: serializeQueue(nextQueue),
         },
         { merge: true },
@@ -290,7 +384,7 @@ export async function startQueuedMatch({
       }
       const scheduleState = parsed.scheduleState ?? buildPublishedSchedule(session);
       const targetMatchId = parsed.queue[0][2];
-      const toStart = parsed.queue.filter(([, , matchId]) => matchId === targetMatchId).slice(0, 6);
+      const toStart = parsed.queue.filter(([, , matchId]) => matchId === targetMatchId);
       const startedUids = new Set(toStart.map(([uid]) => uid));
       const nextActiveMatch: ActiveMatch = {
         id: crypto.randomUUID(),
@@ -299,12 +393,13 @@ export async function startQueuedMatch({
         startedBy: leadUid,
         startedByName: leadName,
         assignments: Object.fromEntries(
-          toStart.map(([uid, name, , team]) => [uid, { team, name }]),
+          toStart.map(([uid, name, , team, mode]) => [
+            uid,
+            { team, name, mode: mode ?? "objective" },
+          ]),
         ),
       };
-      const remaining = parsed.queue
-        .filter(([uid]) => !startedUids.has(uid))
-        .map(([uid, name]) => ({ uid, name }));
+      const remaining = parsed.participants.filter((entry) => !startedUids.has(entry.uid));
       const nextQueue = assignQueueSlots(
         remaining,
         scheduleState.matches,
@@ -315,12 +410,13 @@ export async function startQueuedMatch({
         ref,
         {
           activeMatch: nextActiveMatch,
+          participants: remaining,
           queue: serializeQueue(nextQueue),
           scheduleState: serializeScheduleState(scheduleState),
         },
         { merge: true },
       );
-      return { activeMatch: nextActiveMatch, queue: nextQueue, scheduleState };
+      return { activeMatch: nextActiveMatch, participants: remaining, queue: nextQueue, scheduleState };
     }),
   );
 }
@@ -330,7 +426,7 @@ export async function endQueuedMatch(session: Session) {
     runTransaction(db, async (transaction) => {
       const ref = doc(db, "queue", "test");
       const snapshot = await transaction.get(ref);
-      if (!snapshot.exists()) return { activeMatch: null, queue: [], scheduleState: null };
+      if (!snapshot.exists()) return { activeMatch: null, participants: [], queue: [], scheduleState: null };
       const parsed = parseQueueDoc(snapshot.data());
       if (!parsed.activeMatch) return parsed;
       const baseSchedule = parsed.scheduleState ?? buildPublishedSchedule(session);
@@ -343,9 +439,8 @@ export async function endQueuedMatch(session: Session) {
         preferredMatchId: nextMatch?.id,
         updatedAt: Date.now(),
       };
-      const remaining = parsed.queue.map(([uid, name]) => ({ uid, name }));
       const nextQueue = assignQueueSlots(
-        remaining,
+        parsed.participants,
         nextScheduleState.matches,
         nextScheduleState.preferredMatchId,
         null,
@@ -354,12 +449,13 @@ export async function endQueuedMatch(session: Session) {
         ref,
         {
           activeMatch: null,
+          participants: parsed.participants,
           queue: serializeQueue(nextQueue),
           scheduleState: serializeScheduleState(nextScheduleState),
         },
         { merge: true },
       );
-      return { activeMatch: null, queue: nextQueue, scheduleState: nextScheduleState };
+      return { activeMatch: null, participants: parsed.participants, queue: nextQueue, scheduleState: nextScheduleState };
     }),
   );
 }
