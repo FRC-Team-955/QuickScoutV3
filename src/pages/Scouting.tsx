@@ -249,12 +249,16 @@ export default function Scouting({
     });
   }
 
-  if (draft)
+  if (draft) {
+    const editingReport = session.reports.find((report) => report.id === draft.id);
+    const isEditing = !!editingReport;
+    const returnHash = draft.returnTo;
     return (
       <div className="space-y-5">
         <div className="scout-banner">
           <div>
             <p className="eyebrow">
+              {isEditing ? `Editing ${editingReport.scoutName}'s report · ` : ""}
               {draft.mode} ·{" "}
               {draft.matchId
                 ? matchLabel(
@@ -270,12 +274,12 @@ export default function Scouting({
                 : "Pit interview"}
             </p>
             <h2>
-              Scout Team <span>{draft.team}</span>
+              {isEditing ? "Edit" : "Scout"} Team <span>{draft.team}</span>
             </h2>
           </div>
           <span className="save-badge">
             <ShieldCheck size={16} />
-            {saving ? "Saving…" : "Draft saved locally"}
+            {saving ? "Saving…" : isEditing ? "Editing saved report" : "Draft saved locally"}
           </span>
         </div>
         {(draft.eventKey ?? "demo") !== session.eventKey && (
@@ -286,6 +290,53 @@ export default function Scouting({
         )}
         <Card>
           <CardContent className="pt-6">
+            {isEditing && (
+              <div className="form-grid mb-6 pb-6 border-b border-border">
+                <label className="block space-y-2">
+                  Team number
+                  <Input
+                    type="number"
+                    min={1}
+                    value={draft.team}
+                    onChange={(event) => {
+                      const nextTeam = Number(event.target.value);
+                      if (!Number.isInteger(nextTeam) || nextTeam < 1) return;
+                      void change((current) =>
+                        current.draft?.id === draft.id
+                          ? { ...current, draft: { ...current.draft, team: nextTeam } }
+                          : current,
+                      );
+                    }}
+                  />
+                </label>
+                {draft.mode !== "pit" && (
+                  <label className="block space-y-2">
+                    Match
+                    <select
+                      className="field"
+                      value={draft.matchId ?? ""}
+                      onChange={(event) => {
+                        const nextMatchId = event.target.value || null;
+                        void change((current) =>
+                          current.draft?.id === draft.id
+                            ? { ...current, draft: { ...current.draft, matchId: nextMatchId } }
+                            : current,
+                        );
+                      }}
+                    >
+                      {!session.schedule.some((m) => m.id === draft.matchId) && draft.matchId && (
+                        <option value={draft.matchId}>{draft.matchId}</option>
+                      )}
+                      {session.schedule.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {matchLabel(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
             {draft.mode === "pit" && (
               <label className="block mb-6 max-w-xs">
                 Language
@@ -323,12 +374,22 @@ export default function Scouting({
                       draft: { ...current.draft, values },
                     });
                   }).then((saved) => {
-                    if (saved) setSubmittedId(draft.id);
+                    if (saved) {
+                      if (returnHash) {
+                        window.location.hash = returnHash;
+                      } else {
+                        setSubmittedId(draft.id);
+                      }
+                    }
                   });
                 }}
               >
                 <Check />
-                {network && !session.offline ? "Submit report" : "Save report for upload"}
+                {isEditing
+                  ? "Save changes"
+                  : network && !session.offline
+                    ? "Submit report"
+                    : "Save report for upload"}
               </Button>
               <Button
                 variant="outline"
@@ -339,18 +400,27 @@ export default function Scouting({
                       current.draft?.id === draft.id
                         ? { ...current, draft: null }
                         : current,
-                    );
+                    ).then((saved) => {
+                      if (saved && returnHash) window.location.hash = returnHash;
+                    });
                   else setCancel(true);
                 }}
               >
                 <X />
-                {cancel ? "Confirm discard draft" : "Discard draft"}
+                {cancel
+                  ? isEditing
+                    ? "Confirm cancel edit"
+                    : "Confirm discard draft"
+                  : isEditing
+                    ? "Cancel edit"
+                    : "Discard draft"}
               </Button>
             </div>
           </CardContent>
         </Card>
       </div>
     );
+  }
 
   const match = session.schedule.find((match) => match.id === matchId);
   const suggested = match ? suggestTeam(session, match, mode, user) : null;

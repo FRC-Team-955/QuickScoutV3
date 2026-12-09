@@ -199,14 +199,20 @@ export default function App() {
             // Skip malformed documents without blocking live sync for valid reports.
           }
         }
+        const removedIds = new Set<string>();
+        if (fromServer) {
+          for (const docChange of snapshot.docChanges()) {
+            if (docChange.type === "removed") removedIds.add(docChange.doc.id);
+          }
+        }
         const current = sessionRef.current;
         if (!current || current.offline) return;
-        const changed = hasReportUpdates(current, reports);
+        const changed = hasReportUpdates(current, reports, removedIds);
         const staleSync = fromServer && (!current.lastSync || now - current.lastSync > 5000);
         if (!changed && !staleSync) return;
         void change((latest) => {
           if (latest.offline) return latest;
-          const merged = changed ? mergeDownloadedReports(latest, reports) : latest;
+          const merged = changed ? mergeDownloadedReports(latest, reports, removedIds) : latest;
           return fromServer ? { ...merged, lastSync: now } : merged;
         });
       },
@@ -337,9 +343,14 @@ useEffect(() => {
       && auth.currentUser?.uid === uid;
   }
 
-  function hasReportUpdates(current: Session, incoming: Report[]) {
+  function hasReportUpdates(current: Session, incoming: Report[], removedIds?: Set<string>) {
     const pending = new Set(current.outbox);
     const existing = new Map(current.reports.map((report) => [report.id, report]));
+    if (removedIds) {
+      for (const id of removedIds) {
+        if (!pending.has(id) && existing.has(id)) return true;
+      }
+    }
     for (const report of incoming) {
       if (pending.has(report.id)) continue;
       const local = existing.get(report.id);
@@ -703,6 +714,9 @@ useEffect(() => {
                 change={change}
                 saving={saving}
                 initialTeam={tab.split(":")[1] ?? ""}
+                isLead={isLead}
+                network={network}
+                onServerContact={() => setLastServerContact(Date.now())}
               />
             )}
             {page === "opr" && <OPR session={session} change={change} />}

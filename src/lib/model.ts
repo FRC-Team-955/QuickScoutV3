@@ -35,6 +35,7 @@ export type Draft = {
   values: Record<string, string | number>;
   eventKey?: string;
   ownerUid: string;
+  returnTo?: string;
 };
 export type Report = Draft & { scoutId: string; scoutName: string; submittedAt: number };
 export type QueueEntry = [uid: string, name: string, match: string, team: number];
@@ -222,12 +223,24 @@ export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: st
 
 export function submitDraft(session: Session, now = Date.now()): Session {
   if (!session.draft || !session.name.trim()) throw new Error("A scout name and draft are required.");
-  const report = session.reports.find((report) => report.id === session.draft!.id) ?? {
-    ...session.draft,
-    scoutId: session.scoutId,
-    scoutName: session.name.trim(),
-    submittedAt: now,
-  };
+  const { returnTo: _returnTo, ...draftFields } = session.draft;
+  const existing = session.reports.find((report) => report.id === session.draft!.id);
+  const report: Report = existing
+    ? {
+        ...existing,
+        mode: draftFields.mode,
+        matchId: draftFields.matchId,
+        team: draftFields.team,
+        eventKey: draftFields.eventKey ?? existing.eventKey,
+        values: draftFields.values,
+        submittedAt: now,
+      }
+    : {
+        ...draftFields,
+        scoutId: session.scoutId,
+        scoutName: session.name.trim(),
+        submittedAt: now,
+      };
   return {
     ...session,
     draft: null,

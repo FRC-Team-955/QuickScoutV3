@@ -14,16 +14,17 @@ import {
   YAxis,
   ZAxis,
 } from "recharts";
+import { Pencil, Trash2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Metric from "@/components/Metric";
-import Todo from "@/components/Todo";
 import { eventReports, overlapKey, overlappingReports, summarizeTeams } from "@/lib/analytics";
+import { deleteReportFromServer } from "@/lib/sync";
 import { download, reportCsv } from "@/lib/transfer";
 import { matchFields } from "@/lib/fields";
 import { pitFields } from "@/lib/pit-fields";
-import type { Session } from "@/lib/model";
+import type { Report, Session } from "@/lib/model";
 import type { ChangeSession } from "@/lib/use-session";
 
 const tooltip = { background: "#17212d", border: "1px solid #334155", borderRadius: 12, color: "#f1f5f9" };
@@ -38,11 +39,17 @@ export default function Analytics({
   change,
   saving,
   initialTeam = "",
+  isLead = false,
+  network = false,
+  onServerContact,
 }: {
   session: Session;
   change: ChangeSession;
   saving: boolean;
   initialTeam?: string;
+  isLead?: boolean;
+  network?: boolean;
+  onServerContact?: () => void;
 }) {
   const [view, setView] = useState(initialTeam ? "team" : "all");
   const [team, setTeam] = useState(initialTeam);
@@ -51,6 +58,62 @@ export default function Analytics({
   const [sort, setSort] = useState("newest");
   const [json, setJson] = useState(false);
   const [remove, setRemove] = useState("");
+  const [deletingId, setDeletingId] = useState("");
+  const [actionError, setActionError] = useState("");
+  const online = network && !session.offline;
+
+  async function startEdit(report: Report) {
+    setActionError("");
+    if (session.draft && session.draft.id !== report.id) {
+      setActionError("Finish or discard your active draft on the Scouting tab before editing another report.");
+      return;
+    }
+    const returnTo = window.location.hash.slice(1) || "analytics";
+    const saved = await change((current) => {
+      if (current.draft && current.draft.id !== report.id) {
+        throw new Error("Finish or discard your active draft before editing another report.");
+      }
+      return {
+        ...current,
+        draft: {
+          id: report.id,
+          mode: report.mode,
+          matchId: report.matchId,
+          team: report.team,
+          values: { ...report.values },
+          eventKey: report.eventKey,
+          ownerUid: report.ownerUid,
+          returnTo,
+        },
+      };
+    });
+    if (saved) {
+      window.location.hash = report.mode === "pit" ? "pit" : "scouting";
+    }
+  }
+
+  async function handleDelete(report: Report) {
+    setActionError("");
+    if (isLead && online) {
+      setDeletingId(report.id);
+      try {
+        await deleteReportFromServer(report.id);
+        onServerContact?.();
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : String(error));
+        setDeletingId("");
+        return;
+      }
+    }
+    const saved = await change((current) => ({
+      ...current,
+      reports: current.reports.filter((item) => item.id !== report.id),
+      outbox: current.outbox.filter((id) => id !== report.id),
+      draft: current.draft?.id === report.id ? null : current.draft,
+    }));
+    setDeletingId("");
+    if (saved) setRemove("");
+  }
   const events = [
     ...new Set([session.eventKey, ...session.reports.map((report) => report.eventKey ?? "demo")]),
   ];
@@ -355,6 +418,11 @@ export default function Analytics({
           </Button>
         </CardHeader>
         <CardContent>
+          {actionError && (
+            <p role="alert" className="notice text-amber-300 mb-4">
+              {actionError}
+            </p>
+          )}
           {json ? (
             <pre className="json-view">{JSON.stringify(reports, null, 2)}</pre>
           ) : (
@@ -389,24 +457,41 @@ export default function Analytics({
                       </div>
                     ))}
                   </dl>
-                  <Button
-                    variant="outline"
-                    className="mt-4"
-                    disabled={saving}
-                    onClick={() => {
-                      if (remove === report.id)
-                        void change((current) => ({
-                          ...current,
-                          reports: current.reports.filter((item) => item.id !== report.id),
-                          outbox: current.outbox.filter((id) => id !== report.id),
-                        })).then((saved) => {
-                          if (saved) setRemove("");
-                        });
-                      else setRemove(report.id);
-                    }}
-                  >
-                    {remove === report.id ? "Confirm remove local copy" : "Remove local copy"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    {isLead && (
+                      <Button
+                        variant="outline"
+                        disabled={saving || !!deletingId}
+                        onClick={() => void startEdit(report)}
+                      >
+                        <Pencil size={15} />
+                        Edit report
+                      </Button>
+                    )}
+                    <Button
+                      variant={isLead && online && remove === report.id ? "destructive" : "outline"}
+                      disabled={saving || deletingId === report.id}
+                      onClick={() => {
+                        if (remove === report.id) {
+                          void handleDelete(report);
+                        } else {
+                          setActionError("");
+                          setRemove(report.id);
+                        }
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      {deletingId === report.id
+                        ? "Deleting…"
+                        : isLead && online
+                          ? remove === report.id
+                            ? "Confirm delete report"
+                            : "Delete report"
+                          : remove === report.id
+                            ? "Confirm remove local copy"
+                            : "Remove local copy"}
+                    </Button>
+                  </div>
                 </details>
               ))}
             </div>
@@ -414,9 +499,6 @@ export default function Analytics({
           {!reports.length && <p className="empty">No reports match these filters.</p>}
         </CardContent>
       </Card>
-      <Todo title="Shared analytics">
-        Read event reports from Firebase; synchronize edits and deletion permissions.
-      </Todo>
     </div>
   );
 }

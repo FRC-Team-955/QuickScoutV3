@@ -1,4 +1,4 @@
-import { doc, runTransaction } from "firebase/firestore";
+import { deleteDoc, doc, runTransaction } from "firebase/firestore";
 import { db } from "./firebase";
 import {
   assignQueueSlots,
@@ -11,13 +11,26 @@ import {
 } from "./model";
 
 // Keep local records absent from the response; pending local edits take priority.
-export function mergeDownloadedReports(session: Session, downloaded: Report[]): Session {
+export function mergeDownloadedReports(
+  session: Session,
+  downloaded: Report[],
+  removedIds?: Set<string>,
+): Session {
   const pending = new Set(session.outbox);
   const reports = new Map(session.reports.map((report) => [report.id, report]));
+  if (removedIds) {
+    for (const id of removedIds) {
+      if (!pending.has(id)) reports.delete(id);
+    }
+  }
   for (const report of downloaded) {
     if (!pending.has(report.id)) reports.set(report.id, report);
   }
   return { ...session, reports: [...reports.values()] };
+}
+
+export async function deleteReportFromServer(reportId: string): Promise<void> {
+  await withTimeout(deleteDoc(doc(db, "reports", reportId)));
 }
 
 function parseQueueEntry(item: unknown): QueueEntry | null {
