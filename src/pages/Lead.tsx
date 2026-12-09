@@ -72,6 +72,7 @@ export default function Lead({
           ...withSchedule,
           queue: result.queue,
           activeMatch: result.activeMatch,
+          lastSync: Date.now(),
         };
       });
       setQueueMessage("Schedule published to shared queue.");
@@ -102,6 +103,7 @@ export default function Lead({
           ...withSchedule,
           queue: result.queue,
           activeMatch: result.activeMatch,
+          lastSync: Date.now(),
         };
       });
       const startedMatch = session.schedule.find((m) => m.id === result.activeMatch.matchId);
@@ -129,6 +131,7 @@ export default function Lead({
           ...withSchedule,
           queue: result.queue,
           activeMatch: result.activeMatch,
+          lastSync: Date.now(),
         };
       });
       setQueueMessage("Match ended. Queue advanced to next match.");
@@ -149,7 +152,7 @@ export default function Lead({
       await change((current) =>
         current.offline
           ? current
-          : { ...current, queue: result.queue, activeMatch: result.activeMatch },
+          : { ...current, queue: result.queue, activeMatch: result.activeMatch, lastSync: Date.now() },
       );
     } catch (error) {
       setQueueMessage(error instanceof Error ? error.message : String(error));

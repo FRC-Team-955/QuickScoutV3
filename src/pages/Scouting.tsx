@@ -38,7 +38,9 @@ export default function Scouting({
   );
   const [team, setTeam] = useState("");
   const [override, setOverride] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualTeamInput, setManualTeamInput] = useState("");
+  const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [cancel, setCancel] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
   const [queueError, setQueueError] = useState("");
@@ -103,13 +105,14 @@ export default function Scouting({
         ...withSchedule,
         queue: result.queue,
         activeMatch: result.activeMatch,
+        lastSync: Date.now(),
       };
     });
   }
 
   async function handleJoinQueue() {
     if (queueBusy || !onlineQueueMode) return;
-    setSubmitted(false);
+    setSubmittedId(null);
     setQueueError("");
     if (!session.name.trim()) {
       setQueueError("A scout name is required.");
@@ -172,8 +175,45 @@ export default function Scouting({
     }
   }
 
+  function startManualDraft() {
+    setSubmittedId(null);
+    setQueueError("");
+    const chosenTeam =
+      override === "custom" || !match?.teams.length
+        ? Number(manualTeamInput)
+        : Number(override);
+    if (!session.name.trim()) {
+      setQueueError("A scout name is required.");
+      return;
+    }
+    if (!Number.isInteger(chosenTeam) || chosenTeam < 1) {
+      setQueueError("Choose or enter a valid team number.");
+      return;
+    }
+    const targetMatchId = match?.id ?? (matchId || null);
+    void change((current) => {
+      if (current.draft) return current;
+      return {
+        ...current,
+        draft: {
+          id: crypto.randomUUID(),
+          mode,
+          eventKey: current.eventKey,
+          matchId: targetMatchId,
+          team: chosenTeam,
+          ownerUid: user,
+          values: {},
+        },
+      };
+    }).then((saved) => {
+      if (saved && myQueueEntry && onlineQueueMode) {
+        void handleLeaveQueue();
+      }
+    });
+  }
+
   function ready(selectedTeam = team) {
-    setSubmitted(false);
+    setSubmittedId(null);
     setQueueError("");
     void change((current) => {
       if (current.draft) return current;
@@ -283,12 +323,12 @@ export default function Scouting({
                       draft: { ...current.draft, values },
                     });
                   }).then((saved) => {
-                    if (saved) setSubmitted(true);
+                    if (saved) setSubmittedId(draft.id);
                   });
                 }}
               >
                 <Check />
-                Save report for upload
+                {network && !session.offline ? "Submit report" : "Save report for upload"}
               </Button>
               <Button
                 variant="outline"
@@ -340,6 +380,11 @@ export default function Scouting({
   const activeAssignments = session.activeMatch
     ? Object.entries(session.activeMatch.assignments)
     : [];
+  const manualTeamNumber =
+    override === "custom" || !match?.teams.length
+      ? Number(manualTeamInput)
+      : Number(override);
+  const manualTeamValid = Number.isInteger(manualTeamNumber) && manualTeamNumber >= 1;
   const teams =
     session.events[session.eventKey]?.teams ??
     [...new Set(session.schedule.flatMap((match) => match.teams))].map(
@@ -359,10 +404,14 @@ export default function Scouting({
   );
   return (
     <div className="space-y-5">
-      {submitted && (
+      {submittedId && (
         <div role="status" className="notice">
           <Check size={18} />
-          Report saved locally. Waiting for upload.
+          {!session.outbox.includes(submittedId)
+            ? "Report saved and synced to Firebase."
+            : network && !session.offline
+              ? "Report saved locally. Uploading to Firebase…"
+              : "Report saved locally. Waiting for upload."}
         </div>
       )}
       <div className="page-heading">
@@ -530,46 +579,121 @@ export default function Scouting({
             </p>
           )}
           {onlineQueueMode ? (
-            <div className="flex flex-wrap gap-3">
-              <Button
-                size="lg"
-                variant={myQueueEntry ? "outline" : "default"}
-                disabled={saving || queueBusy || (!myQueueEntry && !session.schedule.length)}
-                onClick={() => void (myQueueEntry ? handleLeaveQueue() : handleJoinQueue())}
-              >
-                {queueBusy
-                  ? myQueueEntry
-                    ? "Leaving queue…"
-                    : "Joining queue…"
-                  : myQueueEntry
-                    ? "Leave queue"
-                    : "Join queue"}
-                {!myQueueEntry && <ArrowRight />}
-              </Button>
-              {isLead && (
-                session.activeMatch ? (
+            <>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  size="lg"
+                  variant={myQueueEntry ? "outline" : "default"}
+                  disabled={saving || queueBusy || (!myQueueEntry && !session.schedule.length)}
+                  onClick={() => void (myQueueEntry ? handleLeaveQueue() : handleJoinQueue())}
+                >
+                  {queueBusy
+                    ? myQueueEntry
+                      ? "Leaving queue…"
+                      : "Joining queue…"
+                    : myQueueEntry
+                      ? "Leave queue"
+                      : "Join queue"}
+                  {!myQueueEntry && <ArrowRight />}
+                </Button>
+                <Button
+                  size="lg"
+                  variant={manualOpen ? "secondary" : "outline"}
+                  disabled={saving}
+                  aria-expanded={manualOpen}
+                  onClick={() => {
+                    setQueueError("");
+                    setManualOpen((open) => !open);
+                  }}
+                >
+                  Manual fallback
+                </Button>
+                {isLead && (
+                  session.activeMatch ? (
+                    <Button
+                      size="lg"
+                      variant="destructive"
+                      disabled={saving || queueBusy}
+                      onClick={() => void handleLeadEndMatch()}
+                    >
+                      <Square size={16} />
+                      End match
+                    </Button>
+                  ) : (
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      disabled={saving || queueBusy || !session.queue.length}
+                      onClick={() => void handleLeadStartMatch()}
+                    >
+                      <Play size={16} />
+                      Start match
+                    </Button>
+                  )
+                )}
+              </div>
+              {manualOpen && (
+                <div className="report space-y-4">
+                  <p className="text-sm text-muted-foreground">
+                    Select a match and team manually to start scouting without waiting for the queue.
+                  </p>
+                  <div className="form-grid">
+                    <label className="block space-y-2">
+                      Match
+                      <select
+                        className="field"
+                        value={matchId}
+                        onChange={(event) => {
+                          setMatchId(event.target.value);
+                          setOverride("");
+                        }}
+                      >
+                        {session.schedule.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {matchLabel(item)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-2">
+                      Team
+                      <select
+                        className="field"
+                        value={override}
+                        onChange={(event) => setOverride(event.target.value)}
+                      >
+                        <option value="">Choose team…</option>
+                        {match?.teams.map((number, index) => (
+                          <option key={`${index}-${number}`} value={String(number)}>
+                            {number} ({index < 3 ? `Red ${index + 1}` : `Blue ${index - 2}`})
+                          </option>
+                        ))}
+                        <option value="custom">Custom team number…</option>
+                      </select>
+                    </label>
+                  </div>
+                  {(override === "custom" || !match?.teams.length) && (
+                    <label className="block space-y-2 max-w-xs">
+                      Custom team number
+                      <Input
+                        type="number"
+                        min={1}
+                        placeholder="e.g. 955"
+                        value={manualTeamInput}
+                        onChange={(event) => setManualTeamInput(event.target.value)}
+                      />
+                    </label>
+                  )}
                   <Button
-                    size="lg"
-                    variant="destructive"
-                    disabled={saving || queueBusy}
-                    onClick={() => void handleLeadEndMatch()}
+                    disabled={saving || !manualTeamValid}
+                    onClick={startManualDraft}
                   >
-                    <Square size={16} />
-                    End match
+                    {manualTeamValid ? `Start scouting Team ${manualTeamNumber}` : "Choose a team"}
+                    <ArrowRight />
                   </Button>
-                ) : (
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    disabled={saving || queueBusy || !session.queue.length}
-                    onClick={() => void handleLeadStartMatch()}
-                  >
-                    <Play size={16} />
-                    Start match
-                  </Button>
-                )
+                </div>
               )}
-            </div>
+            </>
           ) : (
             <Button
               size="lg"

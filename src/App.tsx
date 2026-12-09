@@ -154,14 +154,16 @@ export default function App() {
       doc(db, "queue", "test"),
       (snapshot) => {
         if (auth.currentUser?.uid !== currentUid) return;
-        setLastServerContact(Date.now());
+        const fromServer = !snapshot.metadata.fromCache;
+        const now = Date.now();
+        if (fromServer) setLastServerContact(now);
         const data = snapshot.data();
         let openedDraft = false;
         void change((current) => {
           if (current.offline) return current;
           const next = applyLiveQueueDoc(current, data, currentUid);
           openedDraft = !current.draft && !!next.draft;
-          return next;
+          return fromServer ? { ...next, lastSync: now } : next;
         }).then((saved) => {
           if (saved && openedDraft && window.location.hash !== "#scouting") {
             window.location.hash = "scouting";
@@ -174,6 +176,104 @@ export default function App() {
     );
     return unsubscribe;
   }, [user, sessionReady, isLead, network, session?.offline, change]);
+
+  useEffect(() => {
+    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    const currentUid = user.uid;
+    const unsubscribe = onSnapshot(
+      collection(db, "reports"),
+      (snapshot) => {
+        if (auth.currentUser?.uid !== currentUid) return;
+        if (snapshot.metadata.fromCache && snapshot.empty) return;
+        const fromServer = !snapshot.metadata.fromCache;
+        const now = Date.now();
+        if (fromServer) setLastServerContact(now);
+        const reports: Report[] = [];
+        for (const document of snapshot.docs) {
+          try {
+            reports.push(validate({ ...document.data(), id: document.id }));
+          } catch {
+            // Skip malformed documents without blocking live sync for valid reports.
+          }
+        }
+        const current = sessionRef.current;
+        if (!current || current.offline) return;
+        const changed = hasReportUpdates(current, reports);
+        const staleSync = fromServer && (!current.lastSync || now - current.lastSync > 5000);
+        if (!changed && !staleSync) return;
+        void change((latest) => {
+          if (latest.offline) return latest;
+          const merged = changed ? mergeDownloadedReports(latest, reports) : latest;
+          return fromServer ? { ...merged, lastSync: now } : merged;
+        });
+      },
+      (snapshotError) => {
+        setMessage(snapshotError.message);
+      },
+    );
+    return unsubscribe;
+  }, [user, sessionReady, isLead, network, session?.offline, change]);
+
+  useEffect(() => {
+    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    const currentUid = user.uid;
+    let cancelled = false;
+
+    async function pingServer() {
+      if (cancelled || document.visibilityState === "hidden" || !canTransfer(currentUid)) return;
+      try {
+        await withTimeout(getDocFromServer(doc(db, "queue", "test")), 8000);
+        if (!cancelled && auth.currentUser?.uid === currentUid) {
+          setLastServerContact(Date.now());
+        }
+      } catch {
+        // Keep lastServerContact unchanged if the server is temporarily unreachable.
+      }
+    }
+
+    const interval = setInterval(() => {
+      void pingServer();
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void pingServer();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, sessionReady, isLead, network, session?.offline]);
+
+  const outboxKey = session?.outbox.join(",") ?? "";
+  useEffect(() => {
+    if (!user || !sessionReady || isLead === undefined || !network || session?.offline || !outboxKey)
+      return;
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const account = user;
+
+    async function runAutoUpload() {
+      const ok = await uploadAll(account);
+      if (
+        !cancelled &&
+        !ok &&
+        navigator.onLine &&
+        !sessionRef.current?.offline &&
+        (sessionRef.current?.outbox.length ?? 0) > 0
+      ) {
+        retryTimer = setTimeout(() => {
+          if (!cancelled) void runAutoUpload();
+        }, 15000);
+      }
+    }
+
+    void runAutoUpload();
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [user, sessionReady, isLead, network, session?.offline, outboxKey]);
 
   useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -234,27 +334,48 @@ useEffect(() => {
       && auth.currentUser?.uid === uid;
   }
 
-  async function uploadAll(snapshot: Session, account: User) {
-    if (transferBusy.current || !canTransfer(account.uid)) return;
+  function hasReportUpdates(current: Session, incoming: Report[]) {
+    const pending = new Set(current.outbox);
+    const existing = new Map(current.reports.map((report) => [report.id, report]));
+    for (const report of incoming) {
+      if (pending.has(report.id)) continue;
+      const local = existing.get(report.id);
+      if (!local || local.submittedAt !== report.submittedAt) return true;
+    }
+    return false;
+  }
+
+  async function drainOutbox(account: User): Promise<boolean> {
+    const attempted = new Set<string>();
+    while (canTransfer(account.uid)) {
+      const id = sessionRef.current?.outbox.find((pendingId) => !attempted.has(pendingId));
+      if (!id) return true;
+      attempted.add(id);
+      const report = sessionRef.current?.reports.find((item) => item.id === id);
+      if (!report) throw new Error("A queued report is missing. Export a backup before repairing the queue.");
+      const payload = report.eventKey === undefined ? { ...report, eventKey: "demo" } : report;
+      await withTimeout(setDoc(doc(db, "reports", id), payload));
+      setLastServerContact(Date.now());
+      const saved = await change((current) => ({
+        ...current,
+        outbox: current.outbox.filter((pendingId) => pendingId !== id),
+        lastSync: Date.now(),
+      }));
+      if (!saved) return false;
+    }
+    return (sessionRef.current?.outbox.length ?? 0) === 0;
+  }
+
+  async function uploadAll(account: User): Promise<boolean> {
+    if (transferBusy.current || !canTransfer(account.uid)) return false;
     transferBusy.current = true;
     setUploadBusy(true);
     setMessage("");
     try {
-      for (const id of snapshot.outbox) {
-        if (!canTransfer(account.uid)) break;
-        const report = sessionRef.current?.reports.find((report) => report.id === id);
-        if (!report) throw new Error("A queued report is missing. Export a backup before repairing the queue.");
-        await withTimeout(setDoc(doc(db, "reports", id), report));
-        setLastServerContact(Date.now());
-        const saved = await change((current) => ({
-          ...current,
-          outbox: current.outbox.filter((pendingId) => pendingId !== id),
-          lastSync: Date.now(),
-        }));
-        if (!saved) return;
-      }
+      return await drainOutbox(account);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       transferBusy.current = false;
       setUploadBusy(false);
@@ -266,9 +387,14 @@ useEffect(() => {
     const snapshot = await withTimeout(getDocsFromServer(collection(db, "reports")));
     if (!canTransfer(account.uid)) return;
     setLastServerContact(Date.now());
-    const reports: Report[] = snapshot.docs.map((document) =>
-      validate({ ...document.data(), id: document.id }),
-    );
+    const reports: Report[] = [];
+    for (const document of snapshot.docs) {
+      try {
+        reports.push(validate({ ...document.data(), id: document.id }));
+      } catch {
+        // Skip malformed documents without blocking sync for valid reports.
+      }
+    }
     await change((current) => (current.offline ? current : mergeDownloadedReports(current, reports)));
   }
 
@@ -283,15 +409,23 @@ useEffect(() => {
   async function syncAll(account: User) {
     if (transferBusy.current || !canTransfer(account.uid)) return;
     transferBusy.current = true;
+    setUploadBusy(true);
     setDownloadBusy(true);
     setMessage("");
     try {
+      await drainOutbox(account);
       await downloadAllReports(account);
       await pullQueue(account);
+      if (canTransfer(account.uid)) {
+        const now = Date.now();
+        setLastServerContact(now);
+        await change((current) => (current.offline ? current : { ...current, lastSync: now }));
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       transferBusy.current = false;
+      setUploadBusy(false);
       setDownloadBusy(false);
     }
   }
@@ -477,7 +611,7 @@ useEffect(() => {
               {downloadBusy ? "Syncing…" : "Sync"}
             </Button>
             <span>
-              Last push sync:{" "}
+              Last sync:{" "}
               {session.lastSync
                 ? new Date(session.lastSync).toLocaleString()
                 : "never"}
@@ -633,11 +767,15 @@ useEffect(() => {
               <Button
                 variant="outline"
                 disabled={!session.outbox.length || uploadBusy || downloadBusy || !network || session.offline}
-                onClick={async ()=>{ uploadAll(session,user)
-              }}
+                onClick={() => {
+                  void uploadAll(user);
+                }}
               >
-
-                {session.outbox.length? "Sync " + String(session.outbox.length)+ " pending reports" : "All reports synced. YAY!"}
+                {uploadBusy
+                  ? "Uploading…"
+                  : session.outbox.length
+                    ? `Sync ${session.outbox.length} pending reports`
+                    : "All reports synced. YAY!"}
               </Button>
             </div>
             {message && (
