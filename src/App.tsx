@@ -58,6 +58,9 @@ export default function App() {
   sessionRef.current = session;
   const transferBusy = useRef(false);
   const sessionReady = session !== null;
+  const schoolAccount = /^[^@]+@student[.]csd509j[.]net$/.test(user?.email ?? "");
+  const accountAuthorized =
+    !!user && isLead !== undefined && (isLead || (schoolAccount && emailVerified));
 
   function applyLiveQueueDoc(
     current: Session,
@@ -148,7 +151,7 @@ export default function App() {
   }, [user, network, session?.offline, sessionReady, roleRetry, change]);
 
   useEffect(() => {
-    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
     const currentUid = user.uid;
     const unsubscribe = onSnapshot(
       doc(db, "queue", "test"),
@@ -175,10 +178,10 @@ export default function App() {
       },
     );
     return unsubscribe;
-  }, [user, sessionReady, isLead, network, session?.offline, change]);
+  }, [user, sessionReady, accountAuthorized, network, session?.offline, change]);
 
   useEffect(() => {
-    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
     const currentUid = user.uid;
     const unsubscribe = onSnapshot(
       collection(db, "reports"),
@@ -212,10 +215,10 @@ export default function App() {
       },
     );
     return unsubscribe;
-  }, [user, sessionReady, isLead, network, session?.offline, change]);
+  }, [user, sessionReady, accountAuthorized, network, session?.offline, change]);
 
   useEffect(() => {
-    if (!user || !sessionReady || isLead === undefined || !network || session?.offline) return;
+    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
     const currentUid = user.uid;
     let cancelled = false;
 
@@ -243,11 +246,11 @@ export default function App() {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [user, sessionReady, isLead, network, session?.offline]);
+  }, [user, sessionReady, accountAuthorized, network, session?.offline]);
 
   const outboxKey = session?.outbox.join(",") ?? "";
   useEffect(() => {
-    if (!user || !sessionReady || isLead === undefined || !network || session?.offline || !outboxKey)
+    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline || !outboxKey)
       return;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -273,7 +276,7 @@ export default function App() {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [user, sessionReady, isLead, network, session?.offline, outboxKey]);
+  }, [user, sessionReady, accountAuthorized, network, session?.offline, outboxKey]);
 
   useEffect(() => {
   const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -520,6 +523,7 @@ useEffect(() => {
               await reload(user);
               await user.getIdToken(true);
               setEmailVerified(user.emailVerified);
+              setRoleRetry((current) => current + 1);
               setMessage(user.emailVerified ? "" : "Email is not verified yet.");
             } catch {
               setMessage("Could not check verification. Try again.");
