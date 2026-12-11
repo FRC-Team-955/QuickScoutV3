@@ -140,6 +140,20 @@ export function parseReports(input: unknown, fallbackEvent: string): Report[] {
   }
   return reports;
 }
+export function parseQrPayload(text: string, fallbackEvent: string): Report[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("QR code is not a valid QuickScout report.");
+  }
+  const root = record(parsed);
+  if (Array.isArray(root.reports) || root.matches || root.subjectiveMatches || root.pitScouting) {
+    return parseReports(parsed, fallbackEvent);
+  }
+  return [validate(parsed)];
+}
+
 function sameReport(a: Report, b: Report) {
   const canonical = (report: Report) =>
     JSON.stringify(
@@ -147,7 +161,11 @@ function sameReport(a: Report, b: Report) {
         Object.entries({
           ...report,
           eventKey: report.eventKey ?? "demo",
-          values: Object.fromEntries(Object.entries(report.values).sort(([a], [b]) => a.localeCompare(b))),
+          values: Object.fromEntries(
+            Object.entries(report.values)
+              .filter(([, value]) => value !== "" && value !== undefined)
+              .sort(([a], [b]) => a.localeCompare(b)),
+          ),
         }).sort(([a], [b]) => a.localeCompare(b)),
       ),
     );
@@ -162,6 +180,37 @@ export function mergeReports(session: Session, imported: Report[]): Session {
     reports.set(report.id, report);
   }
   return { ...session, reports: [...reports.values()] };
+}
+export function mergeScannedReports(
+  session: Session,
+  imported: Report[],
+  { uid, isLead }: { uid: string; isLead: boolean },
+): { session: Session; added: number; duplicates: number; queued: number; localOnly: number } {
+  const existingIds = new Set(session.reports.map((report) => report.id));
+  const merged = mergeReports(session, imported);
+  const toQueue: string[] = [];
+  let added = 0;
+  let duplicates = 0;
+  let localOnly = 0;
+  for (const report of imported) {
+    if (existingIds.has(report.id)) {
+      duplicates++;
+      continue;
+    }
+    added++;
+    if (isLead || report.ownerUid === uid) toQueue.push(report.id);
+    else localOnly++;
+  }
+  const nextSession = toQueue.length
+    ? { ...merged, outbox: [...new Set([...merged.outbox, ...toQueue])] }
+    : merged;
+  return {
+    session: nextSession,
+    added,
+    duplicates,
+    queued: toQueue.length,
+    localOnly,
+  };
 }
 export function download(name: string, text: string, type = "application/json") {
   const link = document.createElement("a");

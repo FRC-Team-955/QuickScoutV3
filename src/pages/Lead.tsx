@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { Check, CloudDownload, Play, Share2, Square, Upload, Radio } from "lucide-react";
+import { Check, CloudDownload, Play, ScanLine, Share2, Square, Upload, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import Todo from "@/components/Todo";
 import { eventReports } from "@/lib/analytics";
 import { matchLabel } from "@/lib/tba";
 import { mergeReports, parseReports } from "@/lib/transfer";
@@ -21,6 +20,7 @@ export default function Lead({
   saving,
   user,
   onServerContact,
+  onOpenScan,
 }: {
   session: Session;
   change: ChangeSession;
@@ -29,6 +29,7 @@ export default function Lead({
   saving: boolean;
   user: string;
   onServerContact?: () => void;
+  onOpenScan?: () => void;
 }) {
   const [eventKey, setEventKey] = useState(session.eventKey === "demo" ? "2026joh" : session.eventKey);
   const [teams, setTeams] = useState("955, 749, 997, 2471, 1540, 2046");
@@ -471,19 +472,28 @@ export default function Lead({
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Accepts V3 JSON backups and V2 Firebase JSON exports. V2 records without an event key use the
-            currently selected event.
+            Accepts QR report codes, V3 JSON backups, and V2 Firebase JSON exports. V2 records without an
+            event key use the currently selected event.
           </p>
-          <Input
-            type="file"
-            accept="application/json,.json"
-            aria-label="Import JSON reports"
-            disabled={saving}
-            onChange={(event) => {
-              void importFile(event.target.files?.[0]);
-              event.target.value = "";
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            {onOpenScan && (
+              <Button variant="outline" disabled={saving} onClick={onOpenScan}>
+                <ScanLine size={16} />
+                Scan QR reports
+              </Button>
+            )}
+            <Input
+              type="file"
+              accept="application/json,.json"
+              aria-label="Import JSON reports"
+              disabled={saving}
+              className="flex-1 min-w-[220px]"
+              onChange={(event) => {
+                void importFile(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </div>
           {message && (
             <p role="status" className="notice">
               {message}
@@ -624,9 +634,6 @@ export default function Lead({
           )}
         </CardContent>
       </Card>
-      <Todo title="QR / nearby transfer">
-        Send and receive report batches without internet; preserve stable report IDs.
-      </Todo>
     </div>
   );
 }

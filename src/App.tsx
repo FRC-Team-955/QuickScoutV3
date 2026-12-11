@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, X } from "lucide-react";
+import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, ScanLine, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import OfflineShareCard from "./components/OfflineShareCard";
 import Todo from "./components/Todo";
@@ -23,6 +23,7 @@ import BrosNotLead from "./pages/BrosNotLead";
 import { applyPublishedSchedule, type Report, type Session } from "./lib/model";
 import { mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
+const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
 const tabs = [
   { id: "dashboard", label: "Overview" },
   { id: "scouting", label: "Scouting" },
@@ -54,6 +55,7 @@ export default function App() {
   const [uploadBusy, setUploadBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const source = useEvent(session, change, network);
 
   const sessionRef = useRef(session);
@@ -398,22 +400,43 @@ useEffect(() => {
 
   async function drainOutbox(account: User): Promise<boolean> {
     const attempted = new Set<string>();
+    let firstError: unknown = null;
     while (canTransfer(account.uid)) {
       const id = sessionRef.current?.outbox.find((pendingId) => !attempted.has(pendingId));
-      if (!id) return true;
+      if (!id) break;
       attempted.add(id);
       const report = sessionRef.current?.reports.find((item) => item.id === id);
-      if (!report) throw new Error("A queued report is missing. Export a backup before repairing the queue.");
+      if (!report) {
+        firstError ??= new Error("A queued report is missing. Export a backup before repairing the queue.");
+        continue;
+      }
       const payload = report.eventKey === undefined ? { ...report, eventKey: "demo" } : report;
-      await withTimeout(setDoc(doc(db, "reports", id), payload));
-      setLastServerContact(Date.now());
-      const saved = await change((current) => ({
-        ...current,
-        outbox: current.outbox.filter((pendingId) => pendingId !== id),
-        lastSync: Date.now(),
-      }));
-      if (!saved) return false;
+      try {
+        await withTimeout(setDoc(doc(db, "reports", id), payload));
+        setLastServerContact(Date.now());
+        const saved = await change((current) => ({
+          ...current,
+          outbox: current.outbox.filter((pendingId) => pendingId !== id),
+          lastSync: Date.now(),
+        }));
+        if (!saved) return false;
+      } catch (uploadError) {
+        const code =
+          uploadError && typeof uploadError === "object" && "code" in uploadError
+            ? String((uploadError as { code: unknown }).code)
+            : "";
+        if (code === "permission-denied" && report.ownerUid !== account.uid && !isLead) {
+          // Keep foreign QR-scanned reports locally without blocking your own pending uploads.
+          await change((current) => ({
+            ...current,
+            outbox: current.outbox.filter((pendingId) => pendingId !== id),
+          }));
+          continue;
+        }
+        firstError ??= uploadError;
+      }
     }
+    if (firstError) throw firstError;
     return (sessionRef.current?.outbox.length ?? 0) === 0;
   }
 
@@ -771,6 +794,7 @@ useEffect(() => {
                 saving={saving}
                 user={user.uid}
                 onServerContact={() => setLastServerContact(Date.now())}
+                onOpenScan={() => setScanOpen(true)}
               />
             ) : (<BrosNotLead></BrosNotLead>)
             )}
@@ -836,10 +860,24 @@ useEffect(() => {
               <Button
                 variant={shareOpen ? "secondary" : "outline"}
                 aria-expanded={shareOpen}
-                onClick={() => setShareOpen((open) => !open)}
+                onClick={() => {
+                  setScanOpen(false);
+                  setShareOpen((open) => !open);
+                }}
               >
                 <QrCode size={16} />
                 Share reports offline
+              </Button>
+              <Button
+                variant={scanOpen ? "secondary" : "outline"}
+                aria-expanded={scanOpen}
+                onClick={() => {
+                  setShareOpen(false);
+                  setScanOpen((open) => !open);
+                }}
+              >
+                <ScanLine size={16} />
+                Scan reports offline
               </Button>
             </div>
             {message && (
@@ -850,6 +888,17 @@ useEffect(() => {
           </section>
           {shareOpen && (
             <OfflineShareCard session={session} onClose={() => setShareOpen(false)} />
+          )}
+          {scanOpen && (
+            <Suspense fallback={null}>
+              <OfflineScanCard
+                session={session}
+                change={change}
+                userUid={user.uid}
+                isLead={!!isLead}
+                onClose={() => setScanOpen(false)}
+              />
+            </Suspense>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
            
