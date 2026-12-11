@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Wifi, WifiOff, ArrowDownToLine, RefreshCw, X } from "lucide-react";
+import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, X } from "lucide-react";
 import { Button } from "./components/ui/button";
+import OfflineShareCard from "./components/OfflineShareCard";
 import Todo from "./components/Todo";
 import Scouting from "./pages/Scouting";
 import Dashboard from "./pages/Dashboard";
@@ -52,6 +53,7 @@ export default function App() {
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const source = useEvent(session, change, network);
 
   const sessionRef = useRef(session);
@@ -831,6 +833,14 @@ useEffect(() => {
                     ? `Sync ${session.outbox.length} pending reports`
                     : "All reports synced. YAY!"}
               </Button>
+              <Button
+                variant={shareOpen ? "secondary" : "outline"}
+                aria-expanded={shareOpen}
+                onClick={() => setShareOpen((open) => !open)}
+              >
+                <QrCode size={16} />
+                Share reports offline
+              </Button>
             </div>
             {message && (
               <p className="w-full" role="status">
@@ -838,6 +848,9 @@ useEffect(() => {
               </p>
             )}
           </section>
+          {shareOpen && (
+            <OfflineShareCard session={session} onClose={() => setShareOpen(false)} />
+          )}
           <div className="grid gap-3 lg:grid-cols-2">
            
            
