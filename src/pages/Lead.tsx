@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { eventReports } from "@/lib/analytics";
 import { matchLabel } from "@/lib/tba";
-import { mergeReports, parseReports } from "@/lib/transfer";
+import { mergeScannedReports, parseReports } from "@/lib/transfer";
 import { applyEvent, applyPublishedSchedule, matchMatchesQueue, type Session } from "@/lib/model";
 import { changeSession } from "@/lib/storage";
 import { endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
@@ -203,11 +203,17 @@ export default function Lead({
     try {
       if (file.size > 8 * 1024 * 1024) throw new Error("Choose a JSON file smaller than 8 MB.");
       const reports = parseReports(JSON.parse(await file.text()), session.eventKey);
-      const saved = await change((current) => mergeReports(current, reports));
-      if (saved)
+      let outcome = { added: 0, duplicates: 0, queued: 0, localOnly: 0 };
+      const saved = await change((current) => {
+        const result = mergeScannedReports(current, reports, { uid: user, isLead: true });
+        outcome = result;
+        return result.session;
+      });
+      if (saved) {
         setMessage(
-          `Processed ${reports.length} reports. Existing IDs were kept; imported reports are not added to the upload queue.`,
+          `Processed ${reports.length} reports: ${outcome.added} added (${outcome.queued} queued for sync), ${outcome.duplicates} existing kept.`,
         );
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     }
@@ -217,9 +223,11 @@ export default function Lead({
       <div className="page-heading">
         <div>
           <h2>Lead desk</h2>
-          <p>Event setup, local queue, coverage, and data transfer.</p>
+          <p>Event setup, shared queue, coverage, and data transfer.</p>
         </div>
-        <span className="pill">Local controls · permissions TODO</span>
+        <span className="pill">
+          {session.offline ? "Lead · offline collection" : network ? "Lead · online" : "Lead · no network"}
+        </span>
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
