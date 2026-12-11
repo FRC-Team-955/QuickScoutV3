@@ -1,9 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, QrCode, X } from "lucide-react";
+import { createQRCode } from "beautiful-qr-code";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import type { Session } from "@/lib/model";
+import type { Report, Session } from "@/lib/model";
 import { matchLabel } from "@/lib/tba";
+
+function compactReportJson(report: Report): string {
+  const values = Object.fromEntries(
+    Object.entries(report.values).filter(([, value]) => value !== ""),
+  );
+  return JSON.stringify({ ...report, values });
+}
 
 export default function OfflineShareCard({
   session,
@@ -14,6 +22,8 @@ export default function OfflineShareCard({
 }) {
   const [includeSynced, setIncludeSynced] = useState(false);
   const [index, setIndex] = useState(0);
+  const [qrSvg, setQrSvg] = useState("");
+  const [qrError, setQrError] = useState("");
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -46,10 +56,52 @@ export default function OfflineShareCard({
       : "Pit interview"
     : "";
   const isPending = current ? pendingSet.has(current.id) : false;
+  const payload = useMemo(() => (current ? compactReportJson(current) : ""), [current]);
+
+  useEffect(() => {
+    if (!payload) {
+      setQrSvg("");
+      setQrError("");
+      return;
+    }
+    let cancelled = false;
+    setQrError("");
+
+    async function generate() {
+      const baseConfig = {
+        data: payload,
+        type: "svg" as const,
+        mode: "Byte" as const,
+        radius: 0.15,
+        padding: 8,
+        foregroundColor: "#000000",
+        backgroundColor: "#ffffff",
+      };
+      try {
+        const svg = await createQRCode({ ...baseConfig, errorCorrectionLevel: "M" });
+        if (!cancelled) setQrSvg(String(svg));
+      } catch {
+        try {
+          const svg = await createQRCode({ ...baseConfig, errorCorrectionLevel: "L" });
+          if (!cancelled) setQrSvg(String(svg));
+        } catch {
+          if (!cancelled) {
+            setQrSvg("");
+            setQrError("Report is too large for one QR code. Use Export local backup instead.");
+          }
+        }
+      }
+    }
+
+    void generate();
+    return () => {
+      cancelled = true;
+    };
+  }, [payload]);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="offline-share-title"
@@ -57,7 +109,7 @@ export default function OfflineShareCard({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <Card className="w-full max-w-2xl max-h-[90dvh] flex flex-col shadow-2xl border-border">
+      <Card className="w-full max-w-2xl max-h-[94dvh] flex flex-col shadow-2xl border-border">
         <CardHeader className="shrink-0 flex-row items-center justify-between gap-3 border-b border-border">
           <CardTitle id="offline-share-title" className="flex items-center gap-2">
             <QrCode size={18} />
@@ -128,10 +180,18 @@ export default function OfflineShareCard({
                 </Button>
               </div>
 
-              <div className="stream-placeholder min-h-[260px] sm:min-h-[340px] px-4 text-center">
-                <QrCode size={36} className="text-muted-foreground" />
-                <h3>QR code ready slot</h3>
-                <p>One report per QR</p>
+              <div className="flex items-center justify-center rounded border border-border bg-white p-1.5 sm:p-2">
+                {qrError ? (
+                  <p className="text-sm text-neutral-800 text-center px-4 py-12">{qrError}</p>
+                ) : qrSvg ? (
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`}
+                    alt={`QR code for Team ${current.team} ${matchText}`}
+                    className="w-full max-w-[min(88vw,520px)] max-h-[58dvh] aspect-square object-contain"
+                  />
+                ) : (
+                  <p className="text-sm text-neutral-600 py-12">Generating QR code…</p>
+                )}
               </div>
             </div>
           ) : (
