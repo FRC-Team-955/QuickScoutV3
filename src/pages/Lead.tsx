@@ -624,10 +624,6 @@ export default function Lead({
           )}
         </CardContent>
       </Card>
-      <Todo title="Shared queue & scout roster">
-        Publish schedules, reserve team slots, deliver assignments, and show every scout's last contact and
-        sync.
-      </Todo>
       <Todo title="QR / nearby transfer">
         Send and receive report batches without internet; preserve stable report IDs.
       </Todo>
