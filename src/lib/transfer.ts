@@ -156,7 +156,7 @@ export function parseQrPayload(text: string, fallbackEvent: string): Report[] {
   return [validate(parsed)];
 }
 
-function sameReport(a: Report, b: Report) {
+export function sameReport(a: Report, b: Report) {
   const canonical = (report: Report) =>
     JSON.stringify(
       Object.fromEntries(
@@ -179,29 +179,26 @@ export function mergeReports(session: Session, imported: Report[]): Session {
     const existing = reports.get(report.id);
     if (existing && !sameReport(existing, report))
       throw new Error(`Conflicting report ID: ${report.id}. Nothing was imported.`);
-    reports.set(report.id, report);
+    reports.set(report.id, existing ?? report);
   }
   return { ...session, reports: [...reports.values()] };
 }
 export function mergeScannedReports(
   session: Session,
   imported: Report[],
-  { uid, isLead }: { uid: string; isLead: boolean },
+  _account: { uid: string; isLead: boolean },
 ): { session: Session; added: number; duplicates: number; queued: number; localOnly: number } {
   const existingIds = new Set(session.reports.map((report) => report.id));
   const merged = mergeReports(session, imported);
   const toQueue: string[] = [];
   let added = 0;
   let duplicates = 0;
-  let localOnly = 0;
   for (const report of imported) {
     if (existingIds.has(report.id)) {
       duplicates++;
-      continue;
-    }
-    added++;
-    if (isLead || report.ownerUid === uid) toQueue.push(report.id);
-    else localOnly++;
+    } else added++;
+    // Any trusted scout can relay a report; keep the author's UID unchanged.
+    toQueue.push(report.id);
   }
   const nextSession = toQueue.length
     ? { ...merged, outbox: [...new Set([...merged.outbox, ...toQueue])] }
@@ -211,7 +208,7 @@ export function mergeScannedReports(
     added,
     duplicates,
     queued: toQueue.length,
-    localOnly,
+    localOnly: 0,
   };
 }
 export function download(name: string, text: string, type = "application/json") {

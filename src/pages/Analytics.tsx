@@ -51,7 +51,8 @@ export default function Analytics({
   network?: boolean;
   onServerContact?: () => void;
 }) {
-  const [view, setView] = useState(initialTeam ? "team" : "all");
+  const [view, setView] = useState<"all" | "pit" | "subjective">("all");
+  const [chart, setChart] = useState<"fuel" | "bubble">("fuel");
   const [team, setTeam] = useState(initialTeam);
   const [scout, setScout] = useState("");
   const [eventKey, setEventKey] = useState(session.eventKey);
@@ -120,13 +121,10 @@ export default function Analytics({
   const selected = eventReports(session.reports, eventKey).filter(
     (report) =>
       (!team.trim() || String(report.team) === team.trim()) &&
-      (!scout.trim() || report.scoutName.toLowerCase().includes(scout.trim().toLowerCase())),
+      (!scout.trim() || report.scoutName.toLowerCase().includes(scout.trim().toLowerCase())) &&
+      (view === "all" || report.mode === view),
   );
-  const reports = selected
-    .filter((report) =>
-      view === "pit" ? report.mode === "pit" : view === "subjective" ? report.mode === "subjective" : true,
-    )
-    .sort((a, b) =>
+  const reports = [...selected].sort((a, b) =>
       sort === "oldest"
         ? a.submittedAt - b.submittedAt
         : sort === "team"
@@ -185,13 +183,10 @@ export default function Analytics({
       <div className="view-tabs">
         {Object.entries({
           all: "All reports",
-          team: "Team search",
-          scout: "Scout search",
-          bubble: "Bubble chart",
           pit: "Pit scouting",
           subjective: "Subjective",
         }).map(([key, label]) => (
-          <button key={key} aria-pressed={view === key} onClick={() => setView(key)}>
+          <button key={key} aria-pressed={view === key} onClick={() => setView(key as typeof view)}>
             {label}
           </button>
         ))}
@@ -215,7 +210,7 @@ export default function Analytics({
           <Input placeholder="All scouts" value={scout} onChange={(event) => setScout(event.target.value)} />
         </label>
         <label>
-          Sort
+          Report order
           <select className="field" value={sort} onChange={(event) => setSort(event.target.value)}>
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
@@ -228,8 +223,11 @@ export default function Analytics({
         <Metric
           label="Reports"
           value={reports.length}
-          hint={`${selected.filter((report) => report.mode === "objective").length} objective · ${selected.filter((report) => report.mode === "subjective").length} subjective · ${selected.filter((report) => report.mode === "pit").length} pit`}
+          hint={view === "all"
+            ? `${selected.filter((report) => report.mode === "objective").length} objective · ${selected.filter((report) => report.mode === "subjective").length} subjective · ${selected.filter((report) => report.mode === "pit").length} pit`
+            : `${new Set(selected.map((report) => report.team)).size} teams`}
         />
+        {view === "all" && <>
         <Metric
           label="Average fuel"
           value={number(average("total"))}
@@ -237,30 +235,37 @@ export default function Analytics({
         />
         <Metric label="Climb success" value={`${average("climbRate").toFixed(0)}%`} />
         <Metric label="Defense rating" value={number(average("defense"))} hint="0–4 scale" />
+        </>}
       </div>
-      {!!overlaps.size && (
+      {view === "all" && !!overlaps.size && (
         <div className="notice">
           {overlaps.size} team/match pairs have multiple observers. Reports are retained; charts average those
           observers before averaging matches.
         </div>
       )}
-      {view !== "pit" && view !== "subjective" && (
+      {view === "all" && (
         <>
           <Card>
             <CardHeader>
               <CardTitle>
-                {view === "bubble"
+                {chart === "bubble"
                   ? "Fuel vs. climb consistency"
                   : team || scout
                     ? "Fuel over observations"
                     : "Average fuel by team"}
               </CardTitle>
+              <div className="segmented" aria-label="Chart type">
+                <button aria-pressed={chart === "fuel"} onClick={() => setChart("fuel")}>
+                  {team.trim() || scout.trim() ? "Fuel trend" : "Fuel by team"}
+                </button>
+                <button aria-pressed={chart === "bubble"} onClick={() => setChart("bubble")}>Fuel vs climb</button>
+              </div>
             </CardHeader>
             <CardContent>
               {chartData.length ? (
                 <div className="chart-height">
                   <ResponsiveContainer width="100%" height="100%">
-                    {view === "bubble" ? (
+                    {chart === "bubble" ? (
                       <ScatterChart margin={{ right: 20, bottom: 20 }}>
                         <CartesianGrid stroke="#2a3544" />
                         <XAxis type="number" dataKey="total" name="Average fuel" />
@@ -328,7 +333,7 @@ export default function Analytics({
               )}
             </CardContent>
           </Card>
-          {!!objective.length && (view === "team" || view === "scout") && (
+          {!!objective.length && !!(team.trim() || scout.trim()) && (
             <Card>
               <CardHeader>
                 <CardTitle>Fuel distribution</CardTitle>
@@ -379,7 +384,8 @@ export default function Analytics({
                             className="text-primary font-semibold"
                             onClick={() => {
                               setTeam(String(row.team));
-                              setView("team");
+                              setView("all");
+                              setChart("fuel");
                             }}
                           >
                             {row.team}

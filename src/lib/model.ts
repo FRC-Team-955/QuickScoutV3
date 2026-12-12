@@ -52,6 +52,13 @@ export type QueueParticipant = {
   name: string;
   allowSubjective?: boolean;
 };
+export type OfflineAssignment = { name: string; station: number; mode: QueueMode; backup?: boolean };
+export type OfflinePlan = {
+  id: string;
+  updatedAt: number;
+  assignments: Record<string, OfflineAssignment>;
+  day?: string;
+};
 export type ActiveMatch = {
   id: string;
   matchId: string;
@@ -67,6 +74,7 @@ export type PublishedSchedule = {
   teams: { number: number; name: string }[];
   preferredMatchId?: string;
   updatedAt: number;
+  offlinePlan?: OfflinePlan;
 };
 export type CollectionMode = {
   offline: boolean;
@@ -81,6 +89,7 @@ export type Session = {
   offlineUpdatedAt?: number;
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
+  offlinePlans?: Record<string, OfflinePlan>;
   schedule: Match[];
   queue: QueueEntry[];
   activeMatch?: ActiveMatch | null;
@@ -183,6 +192,11 @@ export function assignQueueSlots(
 }
 
 export function applyPublishedSchedule(session: Session, published: PublishedSchedule): Session {
+  const savedPlan = session.offlinePlans?.[published.eventKey];
+  const incomingPlan = published.offlinePlan;
+  const useIncomingPlan = incomingPlan && (!savedPlan
+    || (incomingPlan.day && (!savedPlan.day || incomingPlan.day > savedPlan.day))
+    || (incomingPlan.day === savedPlan.day && incomingPlan.updatedAt >= savedPlan.updatedAt));
   const existingEvent = session.events[published.eventKey];
   const existingById = new Map((existingEvent?.matches ?? []).map((match) => [match.id, match]));
   const mergedMatches = published.matches.map((match) => {
@@ -206,6 +220,9 @@ export function applyPublishedSchedule(session: Session, published: PublishedSch
   };
   return {
     ...session,
+    offlinePlans: useIncomingPlan
+      ? { ...session.offlinePlans, [published.eventKey]: incomingPlan }
+      : session.offlinePlans,
     eventKey: published.eventKey,
     schedule: mergedMatches,
     preferredMatchId: mergedMatches.some((match) => match.id === published.preferredMatchId)
@@ -333,10 +350,72 @@ function fnv1a(input: string): number {
   return hash >>> 0;
 }
 
+export function stationLabel(station: number): string {
+  return `${station < 3 ? "Red" : "Blue"} ${station % 3 + 1}`;
+}
+
+export function parseOfflinePlan(value: unknown): OfflinePlan | undefined {
+  if (!value || typeof value !== "object") return;
+  const plan = value as OfflinePlan;
+  if (typeof plan.id !== "string" || !Number.isFinite(plan.updatedAt)
+    || (plan.day !== undefined && typeof plan.day !== "string")
+    || !plan.assignments || typeof plan.assignments !== "object" || Array.isArray(plan.assignments)) return;
+  const slots = new Set<string>();
+  for (const [uid, assignment] of Object.entries(plan.assignments)) {
+    if (!uid || !assignment || typeof assignment.name !== "string"
+      || !Number.isInteger(assignment.station) || assignment.station < 0 || assignment.station > 5
+      || !["objective", "subjective"].includes(assignment.mode)) return;
+    const slot = `${assignment.mode}:${assignment.station}`;
+    if (assignment.backup !== undefined && typeof assignment.backup !== "boolean") return;
+    if (!assignment.backup) {
+      if (slots.has(slot)) return;
+      slots.add(slot);
+    }
+  }
+  return plan;
+}
+
+export function offlinePlanForDay(previous: OfflinePlan | undefined, day: string, now = Date.now()): OfflinePlan {
+  return previous?.day === day ? previous : {
+    id: crypto.randomUUID(), day, updatedAt: now, assignments: {},
+  };
+}
+
+export function reserveOfflineStation(
+  plan: OfflinePlan, uid: string, name: string, allowSubjective = false,
+): OfflinePlan {
+  if (plan.assignments[uid]) return plan;
+  const assignments = Object.values(plan.assignments);
+  const objectiveStations = new Set(assignments.filter((entry) => entry.mode === "objective").map((entry) => entry.station));
+  const mode: QueueMode = allowSubjective && objectiveStations.size === 6 ? "subjective" : "objective";
+  const counts = [0, 1, 2, 3, 4, 5].map((station) =>
+    assignments.filter((entry) => entry.mode === mode && entry.station === station).length,
+  );
+  const station = counts.indexOf(Math.min(...counts));
+  return {
+    ...plan,
+    updatedAt: Math.max(Date.now(), plan.updatedAt + 1),
+    assignments: {
+      ...plan.assignments,
+      [uid]: { name, mode, station, backup: counts[station] > 0 },
+    },
+  };
+}
+
 // Local suggestion balancing match coverage, event-wide team coverage, and scout spread.
-export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: string): number | null {
+export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: string, offline = session.offline): number | null {
   if (match.teams.length !== 6 || match.teams.some((team) => !Number.isInteger(team) || team < 1))
     return null;
+  if (offline && mode !== "pit") {
+    const plan = session.offlinePlans?.[session.eventKey];
+    const assignment = plan?.assignments[uid || session.scoutId];
+    if (plan && (!assignment || assignment.mode !== mode)) return null;
+    // Without a published plan this remains stable, but cannot guarantee coverage.
+    const station = assignment?.station ?? fnv1a(`${session.eventKey}:${mode}:${uid || session.scoutId}`) % 6;
+    const teams = match.redTeams?.length === 3 && match.blueTeams?.length === 3
+      ? [...match.redTeams, ...match.blueTeams] : match.teams;
+    return teams[station] ?? null;
+  }
   const eventReports = session.reports.filter(
     (report) => report.mode === mode && (report.eventKey ?? "demo") === session.eventKey,
   );

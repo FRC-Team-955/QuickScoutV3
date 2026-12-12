@@ -35,7 +35,7 @@ export default function PitDisplay({
     setLoading(false);
     setStream(false);
     return () => controller.current?.abort();
-  }, [session.offline, network, session.eventKey]);
+  }, [network, session.eventKey]);
   useEffect(() => {
     controller.current?.abort();
     setLoading(false);
@@ -55,7 +55,7 @@ export default function PitDisplay({
   const nearby = session.schedule.slice(Math.max(0, nextIndex - 2), nextIndex + 3);
   const nextHome = session.schedule.find((match) => match.teams.includes(session.homeTeam) && !played(match));
   async function refreshNexus() {
-    if (session.offline || !network || loading) return;
+    if (!network || loading) return;
     const request = new AbortController();
     controller.current = request;
     setLoading(true);
@@ -98,7 +98,7 @@ export default function PitDisplay({
             <CardTitle>Event webcast</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {stream && streamUrl && network && !session.offline ? (
+            {stream && streamUrl && network ? (
               <iframe
                 className="stream-frame"
                 src={streamUrl}
@@ -110,8 +110,8 @@ export default function PitDisplay({
               <div className="stream-placeholder">
                 <span>LIVE</span>
                 <h3>
-                  {session.offline
-                    ? "Streams paused"
+                  {!network
+                    ? "No network"
                     : webcast
                       ? "Event stream ready"
                       : "No webcast in cache"}
@@ -140,7 +140,7 @@ export default function PitDisplay({
             )}
             <Button
               variant="outline"
-              disabled={!streamUrl || session.offline || !network}
+              disabled={!streamUrl || !network}
               onClick={() => setStream(!stream)}
             >
               {stream ? "Stop stream" : "Load stream"}
@@ -179,7 +179,7 @@ export default function PitDisplay({
               />
             </label>
             <Button
-              disabled={session.offline || !network || loading || !/^[a-zA-Z0-9_-]{3,64}$/.test(nexusKey)}
+              disabled={!network || loading || !/^[a-zA-Z0-9_-]{3,64}$/.test(nexusKey)}
               onClick={() => void refreshNexus()}
             >
               {loading ? "Loading queue…" : "Refresh queue"}

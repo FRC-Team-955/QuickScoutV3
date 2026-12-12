@@ -12,10 +12,10 @@ export function useEvent(session: Session | null, change: ChangeSession, network
     setLoading(false);
     setError("");
     return () => request.current?.abort();
-  }, [session?.eventKey, session?.offline, network]);
+  }, [session?.eventKey, network]);
 
   async function refresh(key = session?.eventKey) {
-    if (!session || !key || session.offline || !network || loading) return false;
+    if (!session || !key || !network || loading) return false;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -26,7 +26,7 @@ export function useEvent(session: Session | null, change: ChangeSession, network
       const event = await fetchEvent(key, controller.signal);
       if (controller.signal.aborted) return false;
       return await change((current) => {
-        if (current.offline || controller.signal.aborted) throw new Error("Refresh stopped before saving.");
+        if (controller.signal.aborted) throw new Error("Refresh stopped before saving.");
         return applyEvent(current, event);
       });
     } catch (error) {

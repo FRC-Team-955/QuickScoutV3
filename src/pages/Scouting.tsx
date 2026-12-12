@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import { applyPublishedSchedule, assignQueueSlots, pickOfflineMatch, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
-import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
+import { applyPublishedSchedule, assignQueueSlots, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
+import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, registerOfflineStation, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { languages } from "@/lib/translations";
 import type { ChangeSession } from "@/lib/use-session";
@@ -44,9 +44,35 @@ export default function Scouting({
   const [values, setValues] = useState(session.draft?.values ?? {});
   const draft = session.draft;
   const onlineQueueMode = !pit && network && !session.offline;
+  const offlinePlan = session.offlinePlans?.[session.eventKey];
+  const plannedStation = offlinePlan?.assignments[user];
+  useEffect(() => {
+    if (pit || isLead || !network || !offlinePlan || plannedStation || !session.name.trim()) return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function register() {
+      try {
+        const published = await registerOfflineStation(session, user);
+        if (cancelled) return;
+        const saved = await change((current) => current.eventKey === published.eventKey
+          ? applyPublishedSchedule(current, published) : current);
+        if (!saved) throw new Error("Could not save your fallback station locally.");
+        if (!cancelled) setQueueError("");
+      } catch (error) {
+        if (cancelled) return;
+        setQueueError(error instanceof Error ? error.message : String(error));
+        retry = setTimeout(() => void register(), 30000);
+      }
+    }
+    void register();
+    return () => { cancelled = true; clearTimeout(retry); };
+  }, [pit, isLead, network, user, session.eventKey, session.name, session.allowSubjective, offlinePlan?.id, !!plannedStation, change]);
   useEffect(() => {
     if (session.preferredMode) setMode(session.preferredMode);
   }, [session.preferredMode]);
+  useEffect(() => {
+    if (!pit && !onlineQueueMode && plannedStation) setMode(plannedStation.mode);
+  }, [pit, onlineQueueMode, session.eventKey, plannedStation?.mode, plannedStation?.station]);
   useEffect(() => {
     setValues(draft?.values ?? {});
     setCancel(false);
@@ -244,7 +270,7 @@ export default function Scouting({
         : override
           ? Number(override)
           : match
-            ? suggestTeam(current, match, mode, user)
+            ? suggestTeam(current, match, mode, user, !onlineQueueMode)
             : null;
       if (
         !current.name.trim() ||
@@ -445,7 +471,7 @@ export default function Scouting({
 
   const offlinePick = !pit && !onlineQueueMode ? pickOfflineMatch(session, mode, user) : null;
   const match = session.schedule.find((match) => match.id === matchId);
-  const suggested = match ? suggestTeam(session, match, mode, user) : null;
+  const suggested = match ? suggestTeam(session, match, mode, user, !onlineQueueMode) : null;
   const myQueueIndex = !pit
     ? session.queue.findIndex(([entryUid]) => entryUid === user)
     : -1;
@@ -711,7 +737,7 @@ export default function Scouting({
                         ? `Team ${override}`
                         : suggested
                           ? `Team ${suggested}`
-                          : "No uncovered team"}
+                          : "No assignment for this mode"}
                     </strong>
                     <div className="alliance-line">
                       {match?.teams.map((number, index) => (
@@ -727,11 +753,12 @@ export default function Scouting({
                       {match?.time
                         ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · `
                         : ""}
-                      {offlinePick?.match?.id === match?.id && offlinePick?.reason === "time"
-                        ? "Matched to local schedule time · prioritized for even team coverage."
-                        : offlinePick?.match?.id === match?.id && offlinePick?.reason === "sequence"
-                          ? "Next match after your last report · prioritized for even team coverage."
-                          : "Offline mode: balanced locally for even team coverage across the schedule."}
+                      {offlinePlan
+                        ? plannedStation
+                          ? `Saved plan ${offlinePlan.id.slice(0, 8)} · ${stationLabel(plannedStation.station)} · ${plannedStation.mode}${plannedStation.backup ? " · backup coverage" : ""}. `
+                          : "Connect once to receive your fallback station automatically, or use manual fallback. "
+                        : "No published station plan. Your fallback station is stable, but may overlap another scout. "}
+                      Confirm the match on the field; schedule times are only a suggestion.
                       {session.offline ? " Background push/pull still runs on spotty connections." : ""}
                     </p>
                   </div>
@@ -977,7 +1004,6 @@ export default function Scouting({
                           <span className="pill border-primary/50 text-primary">You</span>
                         )}
                       </div>
-                      <span className="pill">Scouting</span>
                     </li>
                   ))}
                 </ul>

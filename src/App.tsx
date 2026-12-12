@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, ScanLine, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import OfflineShareCard from "./components/OfflineShareCard";
-import Todo from "./components/Todo";
 import Scouting from "./pages/Scouting";
 import Dashboard from "./pages/Dashboard";
 import Matches from "./pages/Matches";
@@ -21,7 +20,7 @@ import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
 import { applyPublishedSchedule, type Report, type Session } from "./lib/model";
-import { mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
+import { acknowledgeUpload, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
 const tabs = [
@@ -414,25 +413,9 @@ useEffect(() => {
       try {
         await withTimeout(setDoc(doc(db, "reports", id), payload));
         setLastServerContact(Date.now());
-        const saved = await change((current) => ({
-          ...current,
-          outbox: current.outbox.filter((pendingId) => pendingId !== id),
-          lastSync: Date.now(),
-        }));
+        const saved = await change((current) => acknowledgeUpload(current, report));
         if (!saved) return false;
       } catch (uploadError) {
-        const code =
-          uploadError && typeof uploadError === "object" && "code" in uploadError
-            ? String((uploadError as { code: unknown }).code)
-            : "";
-        if (code === "permission-denied" && report.ownerUid !== account.uid && !isLead) {
-          // Keep foreign QR-scanned reports locally without blocking your own pending uploads.
-          await change((current) => ({
-            ...current,
-            outbox: current.outbox.filter((pendingId) => pendingId !== id),
-          }));
-          continue;
-        }
         firstError ??= uploadError;
       }
     }
@@ -487,9 +470,21 @@ useEffect(() => {
     setDownloadBusy(true);
     if (!opts?.quiet) setMessage("");
     try {
-      await drainOutbox(account);
-      await downloadAllReports(account);
-      await pullQueue(account);
+      let firstError: unknown;
+      for (const transfer of [
+        () => drainOutbox(account),
+        () => downloadAllReports(account),
+        () => pullQueue(account),
+      ]) {
+        if (!canTransfer(account.uid)) break;
+        try {
+          await transfer();
+        } catch (error) {
+          // A rejected upload must not block receiving the lead's plan or mode.
+          firstError ??= error;
+        }
+      }
+      if (firstError) throw firstError;
       if (canTransfer(account.uid)) {
         const now = Date.now();
         setLastServerContact(now);
@@ -533,13 +528,8 @@ useEffect(() => {
         <h1>{roleError ? "Permissions unavailable" : "Checking permissions…"}</h1>
         {roleError && <p role="alert">{roleError}</p>}
         <div className="flex flex-wrap gap-3">
-          {roleError && network && !session?.offline && (
+          {roleError && network && (
             <Button onClick={() => setRoleRetry((current) => current + 1)}>Retry</Button>
-          )}
-          {session?.offline && roleError && (
-            <Button onClick={() => void change((current) => ({ ...current, offline: false }))}>
-              Return to online collection
-            </Button>
           )}
           <Button variant="outline" disabled={verificationBusy} onClick={() => void handleSignOut()}>
             Sign out
@@ -719,7 +709,6 @@ useEffect(() => {
               disabled={
                 source.loading ||
                 saving ||
-                session.offline ||
                 !network ||
                 session.eventKey === "demo"
               }

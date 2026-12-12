@@ -98,14 +98,14 @@ export default function OfflineScanCard({
           setStatusKind("ok");
           setStatus(
             outcome.localOnly > 0 && outcome.queued === 0
-              ? `Added ${label} locally (only Lead or the original scout can upload it).`
+              ? `Added ${label} locally.`
               : outcome.queued > 0
                 ? `Added ${label} (queued for sync).`
                 : `Added ${label}.`,
           );
         } else {
           setStatusKind("warn");
-          setStatus(`Already on this device: ${label}`);
+          setStatus(`Already on this device: ${label}. Queued for an identical sync retry.`);
         }
       } catch (error) {
         if (!cancelled) {

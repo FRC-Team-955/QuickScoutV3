@@ -1,3 +1,4 @@
+import OfflinePlanCard from "@/components/OfflinePlanCard";
 import { useState } from "react";
 import { Check, CloudDownload, Play, ScanLine, Share2, Square, Upload, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,15 +59,15 @@ export default function Lead({
     ? Object.entries(session.activeMatch.assignments)
     : [];
 
-  async function syncPublishedSchedule(targetSession?: Session) {
-    if (!network) return;
+  async function syncPublishedSchedule(targetSession?: Session): Promise<boolean> {
+    if (!network) return false;
     setQueueBusy(true);
     setQueueMessage("");
     try {
       const latest = targetSession ?? (await changeSession((current) => current));
       const result = await publishSharedSchedule(latest);
       onServerContact?.();
-      await change((current) => {
+      const saved = await change((current) => {
         const withSchedule = result.scheduleState
           ? applyPublishedSchedule(current, result.scheduleState)
           : current;
@@ -77,9 +78,12 @@ export default function Lead({
           lastSync: Date.now(),
         };
       });
+      if (!saved) return false;
       setQueueMessage("Schedule published to shared queue.");
+      return true;
     } catch (error) {
       setQueueMessage(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       setQueueBusy(false);
     }
@@ -229,6 +233,7 @@ export default function Lead({
           {session.offline ? "Lead · offline collection" : network ? "Lead · online" : "Lead · no network"}
         </span>
       </div>
+      <OfflinePlanCard session={session} />
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -249,11 +254,11 @@ export default function Lead({
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={
-                  source.loading || saving || session.offline || !network || !/^\d{4}[a-z0-9]+$/.test(eventKey)
+                  source.loading || saving || !network || !/^\d{4}[a-z0-9]+$/.test(eventKey)
                 }
                 onClick={async () => {
                   const ok = await source.refresh(eventKey);
-                  if (ok && online) await syncPublishedSchedule();
+                  if (ok && network) await syncPublishedSchedule();
                 }}
               >
                 {source.loading ? "Loading event…" : "Load event from TBA"}
@@ -286,7 +291,7 @@ export default function Lead({
                   const saved = await change((current) =>
                     current.events[key] ? applyEvent(current, current.events[key]) : current,
                   );
-                  if (saved && online) await syncPublishedSchedule();
+                  if (saved && network) await syncPublishedSchedule();
                 }}
               >
                 {[...new Set([session.eventKey, ...Object.keys(session.events)])].map((key) => (
@@ -324,7 +329,7 @@ export default function Lead({
               <strong>{session.offline ? "Offline collection" : "Online collection"}</strong>
               <p>
                 {session.offline
-                  ? "Scouts default to the local schedule without live queue or auto-start. Background push/pull still runs on spotty connections."
+                  ? "Rely on the local schedule without live queue or auto-start. Background sync, TBA refreshes, and Pit display still work when connected."
                   : "Live queue, continuous sync, and API refreshes active when connected."}
               </p>
             </div>
@@ -364,18 +369,18 @@ export default function Lead({
       </div>
       <Card>
         <CardHeader>
-          <CardTitle>Local match queue & coverage</CardTitle>
+          <CardTitle>Schedule & coverage</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <label className="block max-w-md space-y-2">
-            Default Ready match
+            Next match for the queue
             <select
               className="field"
               value={session.preferredMatchId ?? ""}
               onChange={async (event) => {
                 const preferredMatchId = event.target.value || undefined;
                 const saved = await change((current) => ({ ...current, preferredMatchId }));
-                if (saved && online) await syncPublishedSchedule();
+                if (saved && network) await syncPublishedSchedule();
               }}
             >
               <option value="">First upcoming match</option>
@@ -463,10 +468,10 @@ export default function Lead({
                         ].sort((a, b) => a.number - b.number),
                       },
                 );
-                if (saved && online) await syncPublishedSchedule();
+                if (saved && network) await syncPublishedSchedule();
               }}
             >
-              {online ? "Add & publish match" : "Add match locally"}
+              {network ? "Add & publish match" : "Add match locally"}
             </Button>
           </details>
         </CardContent>
@@ -567,7 +572,7 @@ export default function Lead({
                       <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
                         {info.mode === "subjective" ? "Subjective" : "Objective"}
                       </span>{" "}
-                      · <span className="text-emerald-300">Scouting</span>
+
                     </span>
                   </li>
                 ))}

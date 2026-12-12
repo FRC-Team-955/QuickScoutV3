@@ -7,10 +7,8 @@ import type { Report, Session } from "@/lib/model";
 import { matchLabel } from "@/lib/tba";
 
 function compactReportJson(report: Report): string {
-  const values = Object.fromEntries(
-    Object.entries(report.values).filter(([, value]) => value !== ""),
-  );
-  return JSON.stringify({ ...report, values });
+  // Preserve the exact payload so relaying an existing report is an identical retry.
+  return JSON.stringify(report);
 }
 
 export default function OfflineShareCard({
@@ -66,6 +64,7 @@ export default function OfflineShareCard({
     }
     let cancelled = false;
     setQrError("");
+    setQrSvg("");
 
     async function generate() {
       const baseConfig = {

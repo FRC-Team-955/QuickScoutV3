@@ -1,7 +1,11 @@
 import { deleteDoc, doc, runTransaction, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
+import { sameReport } from "./transfer";
 import {
   assignQueueSlots,
+  parseOfflinePlan,
+  reserveOfflineStation,
+  offlinePlanForDay,
   type ActiveMatch,
   type CollectionMode,
   type Match,
@@ -12,6 +16,17 @@ import {
   type Report,
   type Session,
 } from "./model";
+
+export function acknowledgeUpload(session: Session, uploaded: Report, now = Date.now()): Session {
+  const latest = session.reports.find((report) => report.id === uploaded.id);
+  return {
+    ...session,
+    outbox: latest && sameReport(latest, uploaded)
+      ? session.outbox.filter((id) => id !== uploaded.id)
+      : session.outbox,
+    lastSync: now,
+  };
+}
 
 // Keep local records absent from the response; pending local edits take priority.
 export function mergeDownloadedReports(
@@ -138,6 +153,8 @@ export function buildPublishedSchedule(session: Session): PublishedSchedule {
     updatedAt: event?.updatedAt || Date.now(),
   };
   if (session.preferredMatchId) schedule.preferredMatchId = session.preferredMatchId;
+  const plan = session.offlinePlans?.[session.eventKey];
+  if (plan) schedule.offlinePlan = plan;
   return schedule;
 }
 
@@ -150,6 +167,7 @@ function serializeScheduleState(schedule: PublishedSchedule): Record<string, unk
     updatedAt: schedule.updatedAt,
   };
   if (schedule.preferredMatchId) out.preferredMatchId = schedule.preferredMatchId;
+  if (schedule.offlinePlan) out.offlinePlan = schedule.offlinePlan;
   return out;
 }
 
@@ -193,6 +211,7 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
         teams: Array.isArray(s.teams) ? (s.teams as PublishedSchedule["teams"]) : [],
         preferredMatchId: typeof s.preferredMatchId === "string" ? s.preferredMatchId : undefined,
         updatedAt: Number(s.updatedAt ?? 0),
+        offlinePlan: parseOfflinePlan(s.offlinePlan),
       };
     }
   }
@@ -267,8 +286,15 @@ export async function joinSharedQueue(
       if (nextQueue.length < participants.length) {
         throw new Error("No upcoming match slots remain in the schedule.");
       }
-      transaction.set(ref, { participants, queue: serializeQueue(nextQueue) }, { merge: true });
-      return { ...parsed, participants, queue: nextQueue };
+      const scheduleState = parsed.scheduleState;
+      const offlinePlan = scheduleState?.offlinePlan
+        ? reserveOfflineStation(scheduleState.offlinePlan, uid, scoutName, allowSubjective) : undefined;
+      const published = scheduleState && offlinePlan ? { ...scheduleState, offlinePlan } : scheduleState;
+      transaction.set(ref, {
+        participants, queue: serializeQueue(nextQueue),
+        ...(published ? { scheduleState: serializeScheduleState(published) } : {}),
+      }, { merge: true });
+      return { ...parsed, scheduleState: published, participants, queue: nextQueue };
     }),
   );
 }
@@ -342,6 +368,11 @@ export async function publishSharedSchedule(session: Session) {
       const ref = doc(db, "queue", "test");
       const snapshot = await transaction.get(ref);
       const parsed = parseQueueDoc(snapshot.data());
+      // The lead publishes the day; connected clients fill its station roster.
+      const day = new Date().toLocaleDateString("en-CA");
+      const previousPlan = parsed.scheduleState?.eventKey === session.eventKey
+        ? parsed.scheduleState.offlinePlan : undefined;
+      published.offlinePlan = offlinePlanForDay(previousPlan, day);
       const nextQueue = assignQueueSlots(
         parsed.participants,
         published.matches,
@@ -360,6 +391,20 @@ export async function publishSharedSchedule(session: Session) {
       return { ...parsed, scheduleState: published, queue: nextQueue };
     }),
   );
+}
+
+export async function registerOfflineStation(session: Session, uid: string) {
+  return withTimeout(runTransaction(db, async (transaction) => {
+    const ref = doc(db, "queue", "test");
+    const snapshot = await transaction.get(ref);
+    const published = parseQueueDoc(snapshot.data()).scheduleState;
+    if (!published?.offlinePlan || published.eventKey !== session.eventKey) {
+      throw new Error("The lead needs to publish this event's schedule first.");
+    }
+    const plan = reserveOfflineStation(published.offlinePlan, uid, session.name || uid, !!session.allowSubjective);
+    if (plan !== published.offlinePlan) transaction.update(ref, { "scheduleState.offlinePlan": plan });
+    return { ...published, offlinePlan: plan };
+  }));
 }
 
 export async function startQueuedMatch({
