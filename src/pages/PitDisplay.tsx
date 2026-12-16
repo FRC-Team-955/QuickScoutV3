@@ -1,9 +1,10 @@
+import { Maximize, Minimize } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import MatchCard from "@/components/MatchCard";
-import { buildStreamUrl, played } from "@/lib/tba";
+import { buildStreamUrl, youtubeVideoId, played } from "@/lib/tba";
 import { fetchNexus, formatCountdown } from "@/lib/nexus";
 import type { Session } from "@/lib/model";
 import type { ChangeSession } from "@/lib/use-session";
@@ -17,9 +18,14 @@ export default function PitDisplay({
   change: ChangeSession;
   network: boolean;
 }) {
+  const displayRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState("");
   const [now, setNow] = useState(Date.now());
   const [stream, setStream] = useState(false);
   const [webcastIndex, setWebcastIndex] = useState(0);
+  const [customStream, setCustomStream] = useState(false);
+  const [youtubeLink, setYoutubeLink] = useState("");
   const [nexusKey, setNexusKey] = useState(
     session.nexusKeys[session.eventKey] ?? (session.eventKey === "demo" ? "2026joh" : session.eventKey),
   );
@@ -33,14 +39,28 @@ export default function PitDisplay({
   useEffect(() => {
     controller.current?.abort();
     setLoading(false);
-    setStream(false);
     return () => controller.current?.abort();
   }, [network, session.eventKey]);
+  useEffect(() => { setStream(false); setCustomStream(false); setWebcastIndex(0); }, [session.eventKey]);
   useEffect(() => {
     controller.current?.abort();
     setLoading(false);
     setError("");
   }, [nexusKey]);
+  useEffect(() => {
+    const changed = () => setFullscreen(document.fullscreenElement === displayRef.current);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  async function toggleFullscreen() {
+    setFullscreenError("");
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await displayRef.current?.requestFullscreen();
+    } catch {
+      setFullscreenError("Fullscreen unavailable. Try your browser's fullscreen command.");
+    }
+  }
   const cached = session.nexus[nexusKey];
   const queue = cached?.matches.find(
     (match) =>
@@ -49,7 +69,8 @@ export default function PitDisplay({
       ) && !/played|complete/i.test(match.status ?? ""),
   );
   const webcast = session.events[session.eventKey]?.webcasts[webcastIndex];
-  const streamUrl = buildStreamUrl(webcast);
+  const customId = youtubeVideoId(youtubeLink);
+  const streamUrl = buildStreamUrl(customStream ? customId ? { type: "youtube", channel: customId } : undefined : webcast);
   const upcomingIndex = session.schedule.findIndex((match) => !played(match));
   const nextIndex = upcomingIndex < 0 ? session.schedule.length - 1 : upcomingIndex;
   const nearby = session.schedule.slice(Math.max(0, nextIndex - 2), nextIndex + 3);
@@ -78,29 +99,30 @@ export default function PitDisplay({
     }
   }
   return (
-    <div className="space-y-5">
+    <div ref={displayRef} className="pit-display">
       <div className="pit-display-header">
-        <h2>Team {session.homeTeam} — {new Date(now).toLocaleTimeString()}</h2>
-        <span className="pill">{session.eventKey}</span>
+        <h2>Team {session.homeTeam}<time>{new Date(now).toLocaleTimeString()}</time></h2>
+        <Button variant="outline" onClick={() => void toggleFullscreen()}>
+          {fullscreen ? <Minimize /> : <Maximize />}{fullscreen ? "Exit fullscreen" : "Fullscreen"}
+        </Button>
       </div>
+      {fullscreenError && <p role="alert">{fullscreenError}</p>}
       <div className="pit-display-grid">
-        <div className="space-y-3">
-          <h3>Near the next unplayed match</h3>
+        <div className="pit-matches">
+          <h3>Nearby matches</h3>
           {nearby.map((match) => (
             <MatchCard key={match.id} match={match} homeTeam={session.homeTeam} />
           ))}
         </div>
-        <Card>
-          <CardHeader>
-            <CardTitle>Event webcast</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+        <div className="pit-webcast">
+          <div className="pit-video">
             {stream && streamUrl && network ? (
               <iframe
                 className="stream-frame"
                 src={streamUrl}
                 title="Event livestream"
-                allow="autoplay; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                 allowFullScreen
               />
             ) : (
@@ -109,31 +131,36 @@ export default function PitDisplay({
                 <h3>
                   {!network
                     ? "No network"
-                    : webcast
-                      ? "Event stream ready"
-                      : "No webcast in cache"}
+                    : customStream
+                      ? customId ? "Video ready" : "Paste a YouTube link"
+                      : webcast ? "Event stream ready" : "No webcast in cache"}
                 </h3>
               </div>
             )}
-            {!!session.events[session.eventKey]?.webcasts.length && (
+          </div>
+          <div className="pit-stream-controls">
               <label>
                 Webcast
                 <select
                   className="field mt-2"
-                  value={webcastIndex}
+                  value={customStream ? "custom" : webcastIndex}
                   onChange={(event) => {
-                    setWebcastIndex(Number(event.target.value));
+                    setCustomStream(event.target.value === "custom");
+                    if (event.target.value !== "custom") setWebcastIndex(Number(event.target.value));
                     setStream(false);
                   }}
                 >
-                  {session.events[session.eventKey].webcasts.map((webcast, index) => (
+                  {(session.events[session.eventKey]?.webcasts ?? []).map((webcast, index) => (
                     <option key={index} value={index}>
-                      {webcast.type}: {webcast.channel}
+                      {webcast.type === "youtube" ? "YouTube" : webcast.type} {index + 1}
                     </option>
                   ))}
+                  <option value="custom">Use a YouTube link</option>
                 </select>
               </label>
-            )}
+              {customStream && <label>YouTube link
+                <Input className="mt-2" type="url" placeholder="https://www.youtube.com/watch?v=…" value={youtubeLink} onChange={e => { setYoutubeLink(e.target.value); setStream(false); }} />
+              </label>}
             <Button
               variant="outline"
               disabled={!streamUrl || !network}
@@ -145,13 +172,12 @@ export default function PitDisplay({
               Next match for Team {session.homeTeam}:{" "}
               <b>{nextHome?.label ?? (nextHome ? `Qual ${nextHome.number}` : "No upcoming match cached")}</b>
             </p>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
+      <details className="plain-section pit-nexus">
+        <summary>Nexus queue information</summary>
       <Card>
-        <CardHeader>
-          <CardTitle>Nexus queue information</CardTitle>
-        </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-xs text-muted-foreground">
             Live queue data from{" "}
@@ -222,6 +248,7 @@ export default function PitDisplay({
           )}
         </CardContent>
       </Card>
+      </details>
     </div>
   );
 }

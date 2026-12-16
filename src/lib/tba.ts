@@ -115,10 +115,23 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
 export function buildStreamUrl(webcast?: EventData["webcasts"][number]): string | null {
   if (!webcast) return null;
   if (webcast.type === "youtube")
-    return `https://www.youtube.com/embed/${encodeURIComponent(webcast.channel)}`;
+    return `https://www.youtube.com/embed/${encodeURIComponent(webcast.channel)}?autoplay=1&mute=1&playsinline=1`;
   if (webcast.type === "twitch")
     return `https://player.twitch.tv/?channel=${encodeURIComponent(webcast.channel)}&parent=${encodeURIComponent(window.location.hostname)}`;
   if (webcast.type === "livestream")
     return `https://livestream.com/events/${encodeURIComponent(webcast.file ?? webcast.channel)}`;
   return null;
+}
+
+
+export function youtubeVideoId(value: string): string | null {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:") return null;
+    const host = url.hostname.replace(/^www\./, "");
+    const id = host === "youtu.be" ? url.pathname.slice(1)
+      : ["youtube.com", "m.youtube.com"].includes(host)
+        ? url.searchParams.get("v") ?? url.pathname.match(/^\/(?:live|embed)\/([^/]+)$/)?.[1] : null;
+    return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+  } catch { return null; }
 }

@@ -102,6 +102,7 @@ export default function App() {
     const myAssignment = parsed.activeMatch?.assignments?.[uid];
     if (
       !next.offline &&
+      window.location.hash !== "#pit-display" &&
       myAssignment &&
       !next.draft &&
       next.lastStartedMatchId !== parsed.activeMatch!.id
@@ -628,7 +629,7 @@ useEffect(() => {
   };
   const event = source.event;
   return (
-    <div className="app-frame">
+    <div className={`app-frame${page === "pit-display" ? " pit-view" : ""}`}>
       <SuccessFeedback />
       <nav className="mobile-nav" aria-label="Mobile navigation">
         {[
