@@ -1,5 +1,17 @@
 import type { NexusStatus } from "./nexus";
 export type Mode = "objective" | "subjective" | "pit";
+
+export function formatPersonName(value?: string | null): string {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return "";
+  if (!trimmed.includes("@")) return trimmed;
+  const local = trimmed.split("@")[0];
+  const parts = local.split(".").filter(Boolean);
+  if (!parts.length) return trimmed;
+  return parts
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
 export type Match = {
   id: string;
   number: number;
@@ -491,7 +503,7 @@ export function submitDraft(session: Session, now = Date.now()): Session {
     : {
         ...draftFields,
         scoutId: session.scoutId,
-        scoutName: session.name.trim(),
+        scoutName: formatPersonName(session.name) || session.name.trim(),
         submittedAt: now,
       };
   return {

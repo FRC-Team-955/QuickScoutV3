@@ -1,4 +1,4 @@
-import type { Mode, Report, Session } from "./model";
+import { formatPersonName, type Mode, type Report, type Session } from "./model";
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 function flatten(value: unknown, prefix = ""): Record<string, string | number> {
@@ -229,7 +229,7 @@ export function reportCsv(reports: Report[]) {
     report.mode,
     report.matchId,
     report.team,
-    report.scoutName,
+    formatPersonName(report.scoutName) || report.scoutName,
     new Date(report.submittedAt).toISOString(),
     ...valueKeys.map((key) => report.values[key] ?? ""),
   ]);

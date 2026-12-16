@@ -3,7 +3,7 @@ import { Ban, ChevronLeft, ChevronRight, Pencil, Star, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { formatFieldLabel, isYes, type TeamSummary } from "@/lib/analytics";
-import type { Match, Report, Session } from "@/lib/model";
+import { formatPersonName, type Match, type Report, type Session } from "@/lib/model";
 import { matchLabel, played } from "@/lib/tba";
 
 export default function TeamDossierCard({
@@ -284,7 +284,7 @@ export default function TeamDossierCard({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <strong>{match ? matchLabel(match) : report.matchId ?? "Match"}</strong>
-                          <span className="text-xs text-muted-foreground">by {report.scoutName}</span>
+                          <span className="text-xs text-muted-foreground">by {formatPersonName(report.scoutName)}</span>
                           {match && played(match) && (
                             <span className="pill">
                               TBA {match.redScore}–{match.blueScore}
@@ -338,7 +338,7 @@ export default function TeamDossierCard({
                     <div key={report.id} className="report space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                         <strong>
-                          {match ? matchLabel(match) : report.matchId ?? "Match"} ({report.scoutName})
+                          {match ? matchLabel(match) : report.matchId ?? "Match"} ({formatPersonName(report.scoutName)})
                         </strong>
                         {isLead && onEditReport && (
                           <Button variant="ghost" size="sm" onClick={() => onEditReport(report)}>

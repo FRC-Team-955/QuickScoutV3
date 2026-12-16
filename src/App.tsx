@@ -19,7 +19,7 @@ import { signOut, sendEmailVerification } from "firebase/auth";
 import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
-import { applyPublishedSchedule, type Report, type Session } from "./lib/model";
+import { applyPublishedSchedule, formatPersonName, type Report, type Session } from "./lib/model";
 import { acknowledgeUpload, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
@@ -344,7 +344,7 @@ export default function App() {
 useEffect(() => {
   if (!user || !session || saving) return;
 
-  const name = user.displayName ?? user.email ?? "";
+  const name = formatPersonName(user.displayName ?? user.email);
   if (session.name === name) return;
 
   void change((current) => ({
@@ -649,7 +649,7 @@ useEffect(() => {
           </div>
 
           <div>
-           <p className="eyebrow">{user.displayName ?? user.email}</p>
+           <p className="eyebrow">{formatPersonName(user.displayName ?? user.email)}</p>
           <Button
           variant="outline"
           disabled={verificationBusy}

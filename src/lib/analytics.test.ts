@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("./firebase", () => ({ db: {} }));
-import { matchesFieldRule, RANK_PRESETS, scoreTeam, summarizeTeams } from "./analytics";
-import { applyPublishedSchedule, initialSession, type Report } from "./model";
+import { matchesFieldRule, RANK_PRESETS, scoreTeam, scoutRankings, summarizeTeams } from "./analytics";
+import { applyPublishedSchedule, formatPersonName, initialSession, type Report } from "./model";
 import { buildPublishedSchedule, parseQueueDoc } from "./sync";
 
 const mkReport = (overrides: Partial<Report>): Report => ({
@@ -61,5 +61,14 @@ describe("analytics search, summary, and weighting", () => {
     const parsed = parseQueueDoc(JSON.parse(JSON.stringify({ scheduleState: published }))).scheduleState!;
     const scoutSession = applyPublishedSchedule(initialSession(), parsed);
     expect(scoutSession.absent).toEqual({ "demo-qm1": [749] });
+  });
+
+  it("formats first.last school emails into First Last everywhere", () => {
+    expect(formatPersonName("jane.doe@student.csd509j.net")).toBe("Jane Doe");
+    expect(formatPersonName("Existing Name")).toBe("Existing Name");
+    const ranked = scoutRankings([
+      mkReport({ scoutId: "dev1", scoutName: "john.smith@student.csd509j.net" }),
+    ]);
+    expect(ranked[0].name).toBe("John Smith");
   });
 });

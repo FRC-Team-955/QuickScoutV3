@@ -1,5 +1,5 @@
 import { matchFields } from "./fields";
-import type { EventData, Match, Mode, Report } from "./model";
+import { formatPersonName, type EventData, type Match, type Mode, type Report } from "./model";
 import { calculateOpr } from "./opr";
 import { pitFields } from "./pit-fields";
 
@@ -206,7 +206,7 @@ export function summarizeTeams(
       const textChunks: string[] = [String(team), name];
       if (record) textChunks.push(record);
       for (const report of allForTeam) {
-        textChunks.push(report.scoutName, report.mode, report.matchId ?? "pit");
+        textChunks.push(formatPersonName(report.scoutName), report.scoutName, report.mode, report.matchId ?? "pit");
         for (const [key, val] of Object.entries(report.values)) {
           const text = String(val ?? "").trim();
           if (text) textChunks.push(key, formatFieldLabel(key), text);
@@ -359,9 +359,10 @@ export function scoutRankings(reports: Report[]) {
     { id: string; name: string; objective: number; subjective: number; pit: number; last: number }
   >();
   reports.forEach((report) => {
+    const cleanName = formatPersonName(report.scoutName) || report.scoutName;
     const row = scouts.get(report.scoutId) ?? {
       id: report.scoutId,
-      name: report.scoutName,
+      name: cleanName,
       objective: 0,
       subjective: 0,
       pit: 0,
@@ -370,7 +371,7 @@ export function scoutRankings(reports: Report[]) {
     row[report.mode]++;
     if (report.submittedAt >= row.last) {
       row.last = report.submittedAt;
-      row.name = report.scoutName;
+      row.name = cleanName;
     }
     scouts.set(report.scoutId, row);
   });

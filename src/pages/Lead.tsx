@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { eventReports, summarizeTeams } from "@/lib/analytics";
 import { matchLabel } from "@/lib/tba";
 import { mergeScannedReports, parseReports } from "@/lib/transfer";
-import { applyEvent, applyPublishedSchedule, matchMatchesQueue, type Session } from "@/lib/model";
+import { applyEvent, applyPublishedSchedule, formatPersonName, matchMatchesQueue, type Session } from "@/lib/model";
 import { changeSession } from "@/lib/storage";
 import { endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
@@ -561,7 +561,7 @@ export default function Lead({
                 {activeAssignments.map(([uid, info]) => (
                   <li key={uid} className="report flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <strong>{info.name}</strong>{" "}
+                      <strong>{formatPersonName(info.name)}</strong>{" "}
                       <small className="font-mono text-muted-foreground" title={uid}>
                         ({uid.slice(0, 8)})
                       </small>
@@ -578,7 +578,7 @@ export default function Lead({
             </div>
           )}
           <div className="report flex flex-wrap justify-between gap-3">
-            <strong>{session.name || "This device"}</strong>
+            <strong>{formatPersonName(session.name) || "This device"}</strong>
             <span>
               {session.draft ? `Scouting ${session.draft.team}` : "Available"}, {session.outbox.length}{" "}
               pending,{" "}
@@ -603,7 +603,7 @@ export default function Lead({
                       <span className="text-xs font-mono text-muted-foreground mr-2">
                         #{index + 1}
                       </span>
-                      <strong>{scoutName}</strong>{" "}
+                      <strong>{formatPersonName(scoutName)}</strong>{" "}
                       <small className="font-mono text-muted-foreground" title={uid}>
                         ({uid.slice(0, 8)})
                       </small>

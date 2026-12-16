@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, QrCode, X } from "lucide-react";
 import { createQRCode } from "beautiful-qr-code";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import type { Report, Session } from "@/lib/model";
+import { formatPersonName, type Report, type Session } from "@/lib/model";
 import { matchLabel } from "@/lib/tba";
 
 function compactReportJson(report: Report): string {
@@ -162,7 +162,7 @@ export default function OfflineShareCard({
                     Team {current.team} — {matchText}
                   </strong>
                   <p className="text-xs text-muted-foreground truncate mt-0.5">
-                    {current.mode} by {current.scoutName}
+                    {current.mode} by {formatPersonName(current.scoutName)}
                     {includeSynced ? ` (${isPending ? "unsynced" : "synced"})` : ""}
                   </p>
                 </div>

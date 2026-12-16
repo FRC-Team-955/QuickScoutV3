@@ -37,7 +37,7 @@ import {
 import { deleteReportFromServer } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { download, reportCsv, teamSummaryCsv } from "@/lib/transfer";
-import type { Mode, Report, Session } from "@/lib/model";
+import { formatPersonName, type Mode, type Report, type Session } from "@/lib/model";
 import type { ChangeSession } from "@/lib/use-session";
 
 const tooltip = { background: "#17212d", border: "1px solid #334155", borderRadius: 12, color: "#f1f5f9" };
@@ -266,9 +266,14 @@ export default function Analytics({
 
   const scopedReports = useMemo(
     () =>
-      eventReports(session.reports, eventKey).filter(
-        (report) => !scout.trim() || report.scoutName.toLowerCase().includes(scout.trim().toLowerCase()),
-      ),
+      eventReports(session.reports, eventKey).filter((report) => {
+        const needle = scout.trim().toLowerCase();
+        if (!needle) return true;
+        return (
+          formatPersonName(report.scoutName).toLowerCase().includes(needle) ||
+          report.scoutName.toLowerCase().includes(needle)
+        );
+      }),
     [session.reports, eventKey, scout],
   );
 
@@ -361,6 +366,7 @@ export default function Analytics({
       if (searchTerms.text) {
         const text = [
           report.team,
+          formatPersonName(report.scoutName),
           report.scoutName,
           report.mode,
           report.matchId ?? "pit",
@@ -1199,7 +1205,7 @@ export default function Analytics({
                         <b>Team {report.team}</b>
                         <span>
                           {" "}
-                          ({report.mode}, {report.scoutName})
+                          ({report.mode}, {formatPersonName(report.scoutName)})
                         </span>
                         <small>
                           {report.matchId ?? "Pit interview"} —{" "}

@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
-import { stationLabel, type Session } from "@/lib/model";
+import { formatPersonName, stationLabel, type Session } from "@/lib/model";
 
 export default function OfflinePlanCard({ session }: { session: Session }) {
   const plan = session.offlinePlans?.[session.eventKey];
@@ -15,7 +15,7 @@ export default function OfflinePlanCard({ session }: { session: Session }) {
         </p>
         {assignments.map(([uid, row]) => (
           <div key={uid} className="report flex flex-wrap justify-between gap-2 text-sm">
-            <strong>{row.name}</strong>
+            <strong>{formatPersonName(row.name)}</strong>
             <span>{stationLabel(row.station)} ({row.mode}{row.backup ? ", backup" : ""})</span>
           </div>
         ))}

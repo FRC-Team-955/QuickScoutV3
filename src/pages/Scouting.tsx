@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import { applyPublishedSchedule, assignQueueSlots, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
+import { applyPublishedSchedule, assignQueueSlots, formatPersonName, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
 import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, registerOfflineStation, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { languages } from "@/lib/translations";
@@ -305,7 +305,7 @@ export default function Scouting({
         <div className="scout-banner">
           <div>
             <p className="eyebrow">
-              {isEditing ? `Editing ${editingReport.scoutName} (${draft.mode}), ` : `${draft.mode}, `}
+              {isEditing ? `Editing ${formatPersonName(editingReport.scoutName)} (${draft.mode}), ` : `${draft.mode}, `}
               {draft.matchId
                 ? matchLabel(
                     session.schedule.find(
@@ -962,7 +962,7 @@ export default function Scouting({
                         <div className="min-w-14 px-2.5 py-1 rounded border border-border bg-secondary text-center text-sm font-semibold tabular-nums">
                           {info.team}
                         </div>
-                        <span className="text-sm font-medium">{info.name}</span>
+                        <span className="text-sm font-medium">{formatPersonName(info.name)}</span>
                         <span
                           className={`pill ${
                             info.mode === "subjective"
@@ -1028,7 +1028,7 @@ export default function Scouting({
                           </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium truncate">{scoutName}</span>
+                              <span className="text-sm font-medium truncate">{formatPersonName(scoutName)}</span>
                               <span
                                 className={`pill ${
                                   resolvedMode === "subjective"

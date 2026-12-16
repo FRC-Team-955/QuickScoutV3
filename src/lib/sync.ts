@@ -3,6 +3,7 @@ import { db } from "./firebase";
 import { sameReport } from "./transfer";
 import {
   assignQueueSlots,
+  formatPersonName,
   parseOfflinePlan,
   reserveOfflineStation,
   offlinePlanForDay,
@@ -272,7 +273,7 @@ export async function joinSharedQueue(
   uid: string,
   allowSubjective = !!session.allowSubjective,
 ) {
-  const scoutName = session.name.trim();
+  const scoutName = formatPersonName(session.name) || session.name.trim();
   if (!scoutName) throw new Error("A scout name is required.");
 
   return withTimeout(
@@ -437,7 +438,12 @@ export async function registerOfflineStation(session: Session, uid: string) {
     if (!published?.offlinePlan || published.eventKey !== session.eventKey) {
       throw new Error("The lead needs to publish this event's schedule first.");
     }
-    const plan = reserveOfflineStation(published.offlinePlan, uid, session.name || uid, !!session.allowSubjective);
+    const plan = reserveOfflineStation(
+      published.offlinePlan,
+      uid,
+      formatPersonName(session.name) || session.name || uid,
+      !!session.allowSubjective,
+    );
     if (plan !== published.offlinePlan) transaction.update(ref, { "scheduleState.offlinePlan": plan });
     return { ...published, offlinePlan: plan };
   }));
