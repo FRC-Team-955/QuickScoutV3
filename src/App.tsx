@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, ScanLine, X } from "lucide-react";
+import SuccessFeedback from "./components/SuccessFeedback";
+import { Menu, ClipboardList, CalendarDays, LayoutDashboard } from "lucide-react";
 import { Button } from "./components/ui/button";
 import OfflineShareCard from "./components/OfflineShareCard";
 import Scouting from "./pages/Scouting";
@@ -53,6 +55,7 @@ export default function App() {
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [confirmDeleteLocal, setConfirmDeleteLocal] = useState(false);
@@ -618,6 +621,31 @@ useEffect(() => {
   const event = source.event;
   return (
     <div className="app-frame">
+      <SuccessFeedback />
+      <nav className="mobile-nav" aria-label="Mobile navigation">
+        {[
+          { id: "scouting", label: "Scout", icon: ClipboardList },
+          { id: "matches", label: "Matches", icon: CalendarDays },
+          { id: "dashboard", label: "Overview", icon: LayoutDashboard },
+        ].map(({ id, label, icon: Icon }) => (
+          <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined} onClick={() => setMenuOpen(false)}>
+            <Icon size={21} /><span>{label}</span>
+          </a>
+        ))}
+        <button aria-current={!["scouting", "matches", "dashboard"].includes(page) ? "page" : undefined} aria-expanded={menuOpen} aria-controls="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
+          <Menu size={21} /><span>More</span>
+        </button>
+      </nav>
+      {menuOpen && <div className="mobile-menu" id="mobile-menu">
+        <div className="flex items-center justify-between"><strong>QuickScout</strong>
+          <Button variant="ghost" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></Button>
+        </div>
+        <nav aria-label="More pages">{tabs.filter(item => item.id !== "lead" || isLead).map(item => (
+          <a key={item.id} href={`#${item.id}`} aria-current={page === item.id ? "page" : undefined} onClick={() => setMenuOpen(false)}>{item.label}</a>
+        ))}</nav>
+        <p>{formatPersonName(user.displayName ?? user.email)}</p>
+        <Button variant="outline" onClick={() => { setMenuOpen(false); void handleSignOut(); }}>Sign out</Button>
+      </div>}
       <header className="app-nav">
         <a href="#dashboard" className="brand">
           QuickScout <span>V3</span>
@@ -648,8 +676,8 @@ useEffect(() => {
             <h1>{event?.name ?? "Demo event"}</h1>
           </div>
 
-          <div>
-           <p className="eyebrow">{formatPersonName(user.displayName ?? user.email)}</p>
+          <div className="account-control">
+           <span>{formatPersonName(user.displayName ?? user.email)}</span>
           <Button
           variant="outline"
           disabled={verificationBusy}
@@ -660,7 +688,11 @@ useEffect(() => {
         </div>
 
         </header>
-        <div className="status-strip">
+        <details className="status-strip">
+          <summary className="shell status-summary">
+            {session.outbox.length ? `${session.outbox.length} reports saved on this device · waiting to upload` : "No reports waiting to upload"}
+            <span>{network ? "Network available" : "No network"} · Details</span>
+          </summary>
           <div className="shell status-content">
             <span className={network ? "text-sky-300" : "text-amber-300"}>
               {network ? <Wifi size={15} /> : <WifiOff size={15} />}
@@ -696,9 +728,6 @@ useEffect(() => {
               {session.offline ? "Offline collection" : "Online collection"}
             </strong>
           </div>
-        </div>
-        <main className="shell app-content">
-
           <div className="event-freshness">
             <span>
               {event?.updatedAt
@@ -721,6 +750,9 @@ useEffect(() => {
               {source.loading ? "Refreshing…" : "Refresh TBA"}
             </Button>
           </div>
+        </details>
+        <main className="shell app-content">
+
           {error && (
             <div role="alert" className="notice border-red-400 text-red-300">
               {error}
@@ -731,7 +763,7 @@ useEffect(() => {
               {source.error}
             </div>
           )}
-          <Suspense fallback={<p className="empty">Opening analytics…</p>}>
+          <Suspense fallback={<p className="empty">Opening page…</p>}>
             {page === "dashboard" && (
               <Dashboard session={session} navigate={navigate} />
             )}
@@ -800,14 +832,9 @@ useEffect(() => {
             ) : (<BrosNotLead></BrosNotLead>)
             )}
           </Suspense>
-          <section className="backup-strip">
-            <div>
-              <strong>Local reports</strong>
-              <p>
-                {session.reports.length} reports on this device
-                {saving ? " (saving…)" : ""}
-              </p>
-            </div>
+          <details className="report-tools">
+            <summary>Reports on this device · {session.reports.length}{saving ? " · Saving…" : ""}</summary>
+            <div className="backup-strip">
             <div className="flex flex-wrap gap-2">
               <Button
                 variant={confirmDeleteLocal ? "destructive" : "outline"}
@@ -869,7 +896,7 @@ useEffect(() => {
                   ? "Uploading…"
                   : session.outbox.length
                     ? `Sync ${session.outbox.length} pending reports`
-                    : "All reports synced. YAY!"}
+                    : "All reports synced"}
               </Button>
               <Button
                 variant={shareOpen ? "secondary" : "outline"}
@@ -899,7 +926,8 @@ useEffect(() => {
                 {message}
               </p>
             )}
-          </section>
+            </div>
+          </details>
           {shareOpen && (
             <OfflineShareCard session={session} onClose={() => setShareOpen(false)} />
           )}

@@ -1,6 +1,6 @@
 import OfflinePlanCard from "@/components/OfflinePlanCard";
 import { useState } from "react";
-import { Check, CloudDownload, Play, ScanLine, Share2, Square, Upload, Radio } from "lucide-react";
+import { Check, CloudDownload, Play, ScanLine, Share2, Square, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -236,8 +236,134 @@ export default function Lead({
           {session.offline ? "Offline" : network ? "Online" : "No network"}
         </span>
       </div>
+      <Card>
+        <CardHeader className="flex-row items-center justify-between gap-3">
+          <CardTitle>Live queue & match control</CardTitle>
+          <span className="pill">{session.queue.length} queued</span>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {session.activeMatch ? (
+              <Button
+                variant="destructive"
+                disabled={!online || saving || queueBusy}
+                onClick={() => void handleEndMatch()}
+              >
+                <Square size={15} />
+                End {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+              </Button>
+            ) : (
+              <Button
+                disabled={!online || saving || queueBusy || !session.queue.length}
+                onClick={() => void handleStartMatch()}
+              >
+                <Play size={15} />
+                Start match ({session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length} scouts)
+              </Button>
+            )}
+          </div>
+          {queueMessage && (
+            <p role="status" className="notice">
+              {queueMessage}
+            </p>
+          )}
+          {session.activeMatch && (
+            <div className="space-y-2">
+              <p className="text-xs uppercase tracking-wider text-emerald-300">
+                Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+              </p>
+              <ul className="space-y-2">
+                {activeAssignments.map(([uid, info]) => (
+                  <li key={uid} className="report flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <strong>{formatPersonName(info.name)}</strong>{" "}
+                      <small className="font-mono text-muted-foreground" title={uid}>
+                        ({uid.slice(0, 8)})
+                      </small>
+                    </div>
+                    <span className="text-sm">
+                      Team <b>{info.team}</b>{" "}
+                      <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
+                        ({info.mode === "subjective" ? "Subjective" : "Objective"})
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="report flex flex-wrap justify-between gap-3">
+            <strong>{formatPersonName(session.name) || "This device"}</strong>
+            <span>
+              {session.draft ? `Scouting ${session.draft.team}` : "Available"}, {session.outbox.length}{" "}
+              pending,{" "}
+              {session.lastSync
+                ? `synced ${new Date(session.lastSync).toLocaleTimeString()}`
+                : "never synced"}
+            </span>
+          </div>
+          {session.queue.length ? (
+            <ul className="space-y-2">
+              {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam, entryMode, entryOptIn], index) => {
+                const queuedMatch = session.schedule.find((item) =>
+                  matchMatchesQueue(item, queuedMatchKey),
+                );
+                const resolvedMode = entryMode ?? "objective";
+                return (
+                  <li
+                    key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
+                    className="report flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-xs font-mono text-muted-foreground mr-2">
+                        #{index + 1}
+                      </span>
+                      <strong>{formatPersonName(scoutName)}</strong>{" "}
+                      <small className="font-mono text-muted-foreground" title={uid}>
+                        ({uid.slice(0, 8)})
+                      </small>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`pill ${
+                          resolvedMode === "subjective"
+                            ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                            : "border-sky-500/40 text-sky-300"
+                        }`}
+                      >
+                        {resolvedMode === "subjective" ? "Subjective" : "Objective"}
+                      </span>
+                      {resolvedMode === "objective" && entryOptIn && (
+                        <span className="pill">Subj OK</span>
+                      )}
+                      <span className="text-sm">
+                        {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}, Team{" "}
+                        <b>{queuedTeam}</b>
+                      </span>
+                      {online && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={queueBusy || saving}
+                          onClick={() => void handleRemoveScout(uid)}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="empty">No scouts currently in the queue.</p>
+          )}
+        </CardContent>
+      </Card>
       <OfflinePlanCard session={session} />
-      <div className="grid gap-5 lg:grid-cols-2">
+      <details className="plain-section event-setup">
+        <summary>Event setup & collection mode</summary>
+        <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>
@@ -365,8 +491,9 @@ export default function Lead({
             )}
           </CardContent>
         </Card>
-      </div>
-      <Card>
+        </div>
+      </details>
+      <Card className="coverage-section">
         <CardHeader>
           <CardTitle>Schedule & coverage</CardTitle>
         </CardHeader>
@@ -487,14 +614,8 @@ export default function Lead({
           </details>
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <Upload size={19} />
-            Import scouting reports
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <details className="plain-section">
+        <summary>Import scouting reports</summary>
           <div className="flex flex-wrap items-center gap-3">
             {onOpenScan && (
               <Button variant="outline" disabled={saving} onClick={onOpenScan}>
@@ -519,132 +640,8 @@ export default function Lead({
               {message}
             </p>
           )}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader className="flex-row items-center justify-between gap-3">
-          <CardTitle>Live queue & match control</CardTitle>
-          <span className="pill">{session.queue.length} queued</span>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            {session.activeMatch ? (
-              <Button
-                variant="destructive"
-                disabled={!online || saving || queueBusy}
-                onClick={() => void handleEndMatch()}
-              >
-                <Square size={15} />
-                End {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
-              </Button>
-            ) : (
-              <Button
-                disabled={!online || saving || queueBusy || !session.queue.length}
-                onClick={() => void handleStartMatch()}
-              >
-                <Play size={15} />
-                Start match ({session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length} scouts)
-              </Button>
-            )}
-          </div>
-          {queueMessage && (
-            <p role="status" className="notice">
-              {queueMessage}
-            </p>
-          )}
-          {session.activeMatch && (
-            <div className="space-y-2">
-              <p className="text-xs uppercase tracking-wider text-emerald-300">
-                Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
-              </p>
-              <ul className="space-y-2">
-                {activeAssignments.map(([uid, info]) => (
-                  <li key={uid} className="report flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <strong>{formatPersonName(info.name)}</strong>{" "}
-                      <small className="font-mono text-muted-foreground" title={uid}>
-                        ({uid.slice(0, 8)})
-                      </small>
-                    </div>
-                    <span className="text-sm">
-                      Team <b>{info.team}</b>{" "}
-                      <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
-                        ({info.mode === "subjective" ? "Subjective" : "Objective"})
-                      </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="report flex flex-wrap justify-between gap-3">
-            <strong>{formatPersonName(session.name) || "This device"}</strong>
-            <span>
-              {session.draft ? `Scouting ${session.draft.team}` : "Available"}, {session.outbox.length}{" "}
-              pending,{" "}
-              {session.lastSync
-                ? `synced ${new Date(session.lastSync).toLocaleTimeString()}`
-                : "never synced"}
-            </span>
-          </div>
-          {session.queue.length ? (
-            <ul className="space-y-2">
-              {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam, entryMode, entryOptIn], index) => {
-                const queuedMatch = session.schedule.find((item) =>
-                  matchMatchesQueue(item, queuedMatchKey),
-                );
-                const resolvedMode = entryMode ?? "objective";
-                return (
-                  <li
-                    key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
-                    className="report flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div>
-                      <span className="text-xs font-mono text-muted-foreground mr-2">
-                        #{index + 1}
-                      </span>
-                      <strong>{formatPersonName(scoutName)}</strong>{" "}
-                      <small className="font-mono text-muted-foreground" title={uid}>
-                        ({uid.slice(0, 8)})
-                      </small>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`pill ${
-                          resolvedMode === "subjective"
-                            ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
-                            : "border-sky-500/40 text-sky-300"
-                        }`}
-                      >
-                        {resolvedMode === "subjective" ? "Subjective" : "Objective"}
-                      </span>
-                      {resolvedMode === "objective" && entryOptIn && (
-                        <span className="pill">Subj OK</span>
-                      )}
-                      <span className="text-sm">
-                        {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}, Team{" "}
-                        <b>{queuedTeam}</b>
-                      </span>
-                      {online && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={queueBusy || saving}
-                          onClick={() => void handleRemoveScout(uid)}
-                        >
-                          Remove
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="empty">No scouts currently in the queue.</p>
-          )}
-        </CardContent>
-      </Card>
+      </details>
+
     </div>
   );
 }

@@ -979,3 +979,165 @@ tbody tr:hover {
   font-size: 12px;
   line-height: 1.8;
 }
+
+/* Mobile shell and explicit-action feedback. */
+.mobile-nav, .mobile-menu { display: none; }
+.status-summary {
+  cursor: pointer;
+  padding-block: 12px;
+  font-size: 13px;
+}
+.status-summary > span { margin-left: 12px; color: hsl(var(--muted-foreground)); }
+.success-feedback {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 24px;
+  padding: 24px;
+  text-align: center;
+  background: hsl(var(--background) / .95);
+  pointer-events: none;
+  animation: success-feedback 1.5s ease both;
+}
+.success-check {
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: #83d5ac;
+  color: #102a1d;
+}
+@keyframes success-feedback {
+  0% { opacity: 0; transform: scale(.98); }
+  15%, 72% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .success-feedback { animation: none; }
+}
+@media (max-width: 700px) {
+  .app-frame { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .app-nav { display: none; }
+  .app-header { padding: 14px 16px; gap: 8px; }
+  .app-header h1 { font-size: 16px; }
+  .app-header > div:last-child { display: none; }
+  .shell { padding-inline: 16px; }
+  .status-summary { font-size: 12px; }
+  .status-summary > span { display: block; margin-left: 0; margin-top: 4px; }
+  .status-content { font-size: 12px; }
+  .event-freshness { font-size: 11px; }
+  .mobile-nav {
+    position: fixed;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: hsl(var(--background));
+    border-top: 1px solid hsl(var(--border));
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+  .mobile-nav a, .mobile-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 52px;
+    font-size: 12px;
+    color: hsl(var(--muted-foreground));
+  }
+  .mobile-nav a[aria-current], .mobile-nav button[aria-current], .mobile-nav button[aria-expanded="true"] { color: hsl(var(--primary)); }
+  .mobile-menu {
+    display: block;
+    position: fixed;
+    inset: 0 0 calc(65px + env(safe-area-inset-bottom));
+    z-index: 41;
+    overflow-y: auto;
+    padding: 16px;
+    background: hsl(var(--background));
+  }
+  .mobile-menu nav { display: grid; margin-block: 12px; }
+  .mobile-menu nav a { padding: 14px 12px; min-height: 48px; border-bottom: 1px solid hsl(var(--border)); }
+  .mobile-menu nav a[aria-current] { color: hsl(var(--primary)); }
+  .mobile-menu > p { margin-block: 16px; }
+  button:not([role="switch"]), .segmented button, select.field, input.field { min-height: 44px; }
+  input, select, textarea, .field { font-size: 16px; }
+  input[type="checkbox"], input[type="radio"] { min-height: auto; }
+  .form-actions { gap: 12px; flex-wrap: wrap; }
+  .form-actions > button { flex: 1 1 140px; }
+  .filter-bar label { min-width: 0; flex-basis: 100%; }
+}
+
+@media (max-width: 700px) {
+  html { scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .app-header > div { min-width: 0; }
+  .app-header h1, .status-summary { overflow-wrap: anywhere; }
+  .status-strip > .event-freshness { padding: 12px 16px; }
+  .backup-strip > div { min-width: 0; }
+  .backup-strip button { max-width: 100%; white-space: normal; height: auto; }
+  .mobile-menu { overscroll-behavior: contain; }
+}
+@media (max-width: 700px) {
+  .app-content { gap: 14px; padding-top: 16px; }
+  .app-content > .space-y-5 > :not([hidden]) ~ :not([hidden]) { margin-top: 14px; }
+  .page-heading h2 { font-size: 20px; }
+  .app-content h3 { font-size: 16px; }
+  .assignment { padding: 14px; }
+  .assignment > strong { font-size: 28px; }
+  .assignment p { margin-top: 8px; font-size: 13px; }
+  .app-header { padding-block: 10px; }
+  .status-summary { padding-block: 8px; }
+  .mobile-nav { gap: 0; }
+}
+
+@media (max-width: 700px) {
+  .empty { padding-block: 16px; font-size: 14px; }
+  .app-content h3 > svg { flex-shrink: 0; }
+}
+
+/* Keep secondary tools and reference data quiet. */
+.report-tools { border-top: 1px solid hsl(var(--border)); }
+.report-tools > summary, .plain-section > summary {
+  cursor: pointer;
+  padding-block: 14px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.report-tools .backup-strip { border: 0; padding-top: 4px; }
+.plain-section { border-top: 1px solid hsl(var(--border)); }
+.plain-section > summary + * { margin-top: 8px; }
+.plain-section > [role="status"] { margin-block: 12px; }
+.event-setup > div > div { border: 0; background: none; border-radius: 0; }
+.event-setup > div > div > div { padding-inline: 0; }
+.coverage-section { border: 0; background: none; }
+.coverage-section > div { padding-inline: 0; }
+.overview-stats { gap: 0; border-block: 1px solid hsl(var(--border)); }
+.overview-stats .metric { border: 0; border-radius: 0; background: none; padding: 14px; }
+.overview-stats .metric > strong { font-size: 24px; }
+.team-detail-content .metric { background: none; border: 0; padding: 8px 0; }
+.team-detail-content .metric > strong { font-size: 24px; }
+.team-detail-content .report { background: none; border: 0; border-bottom: 1px solid hsl(var(--border)); border-radius: 0; padding: 12px 0; }
+@media (max-width: 700px) {
+  .overview-stats .metric { padding: 12px 8px; }
+  .overview-stats .metric > strong { font-size: 22px; }
+  .team-detail-content .metric > strong { font-size: 22px; }
+  .report-tools > summary, .plain-section > summary { min-height: 44px; }
+}
+
+.account-control { display: flex; align-items: center; gap: 14px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.account-control button { height: 36px; font-size: 13px; }
+.status-strip { position: static; background: none; border-bottom: 1px solid hsl(var(--border)); }
+.status-summary { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.analytics-page .view-tabs { border-bottom: 0; padding-bottom: 0; }
+.analytics-page .filter-bar { border-bottom: 0; padding-bottom: 0; }
+.analytics-page > .min-w-0.rounded-lg { border: 0; background: none; }
+.analytics-page > .min-w-0.rounded-lg > div { padding-inline: 0; }
+@media (max-width: 700px) {
+  .account-control { display: none; }
+}

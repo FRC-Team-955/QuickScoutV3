@@ -31,7 +31,6 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import Metric from "@/components/Metric";
 import TeamDossierCard from "@/components/TeamDossierCard";
 import {
   ALL_SCOUT_FIELDS,
@@ -93,7 +92,7 @@ const OPTIONAL_COLUMNS: { key: OptionalCol; label: string; sort?: SortField }[] 
 const SORT_LABELS: Record<SortField, string> = {
   total: "Average fuel",
   last3Total: "Last 3 matches fuel",
-  consistency: "Consistency %",
+  consistency: "Consistency rating",
   fuelStdDev: "Fuel std dev (±σ)",
   climbRate: "Climb %",
   climb: "Avg climb level",
@@ -604,12 +603,6 @@ export default function Analytics({
     .sort(([a], [b]) => a - b)
     .map(([start, reports]) => ({ fuel: `${start}–${start + 24}`, reports }));
 
-  const average = (key: "total" | "climbRate") =>
-    chartTeams.length ? chartTeams.reduce((sum, item) => sum + item[key], 0) / chartTeams.length : 0;
-  const avgConsistency = consistencyChartTeams.length
-    ? consistencyChartTeams.reduce((sum, item) => sum + (item.consistency ?? 0), 0) / consistencyChartTeams.length
-    : null;
-
   const dossierIndex =
     dossierTeam !== null ? filteredTeams.findIndex((row) => row.team === dossierTeam) : -1;
   const activeDossier =
@@ -679,7 +672,7 @@ export default function Analytics({
     sortBy === field ? (sortAsc ? " ↑" : " ↓") : "";
 
   return (
-    <div className="space-y-5">
+    <div className="analytics-page space-y-5">
       <div className="page-heading">
         <h2>Scouting analytics</h2>
         <Button
@@ -713,9 +706,9 @@ export default function Analytics({
       <div className="space-y-3">
         <div className="filter-bar">
           <label className="flex-1 min-w-[220px]">
-            Search team or any note / text field
+            Search teams or notes
             <Input
-              placeholder="e.g. 2471, 955, brownout, turret, trench, climb"
+              placeholder="Team numbers or a keyword"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -1113,16 +1106,6 @@ export default function Analytics({
             </CardContent>
           </Card>
         )}
-      </div>
-
-      <div className="metrics-grid">
-        <Metric label="Teams matching" value={`${filteredTeams.length} / ${allTeamStats.length}`} />
-        <Metric label="Average fuel" value={number(average("total"))} />
-        <Metric
-          label="Consistency"
-          value={avgConsistency !== null ? `${avgConsistency.toFixed(0)}%` : "—"}
-        />
-        <Metric label="Climb success" value={`${average("climbRate").toFixed(0)}%`} />
       </div>
 
       {view === "teams" && (

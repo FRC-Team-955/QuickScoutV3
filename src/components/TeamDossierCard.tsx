@@ -202,7 +202,7 @@ export default function TeamDossierCard({
           </div>
         </CardHeader>
 
-        <CardContent className="overflow-y-auto space-y-5 pt-4">
+        <CardContent className="team-detail-content overflow-y-auto space-y-5 pt-4">
           <div className="metrics-grid">
             <div className="metric">
               <div className="metric-label">Avg fuel</div>
@@ -214,7 +214,7 @@ export default function TeamDossierCard({
               </p>
             </div>
             <div className="metric">
-              <div className="metric-label">Consistency</div>
+              <div className="metric-label">Consistency rating</div>
               <strong>{team.consistency !== null ? `${team.consistency}%` : "—"}</strong>
               <p>
                 {team.matches >= 2 && team.fuelStdDev !== null
@@ -315,8 +315,8 @@ export default function TeamDossierCard({
             )}
           </section>
 
-          <section className="space-y-2">
-            <h3>Objective match log ({objectiveReports.length})</h3>
+          <details className="plain-section">
+            <summary>Match reports ({objectiveReports.length})</summary>
             {objectiveReports.length ? (
               <div className="space-y-2">
                 {objectiveReports.map((report) => {
@@ -375,7 +375,7 @@ export default function TeamDossierCard({
             ) : (
               <p className="text-sm text-muted-foreground">No objective match reports yet.</p>
             )}
-          </section>
+          </details>
 
           <section className="space-y-2">
             <h3>Subjective observations ({subjectiveReports.length})</h3>

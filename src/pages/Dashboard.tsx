@@ -42,7 +42,7 @@ export default function Dashboard({
           Start scouting
         </Button>
       </div>
-      <div className="metrics-grid">
+      <div className="metrics-grid overview-stats">
         <Metric
           label="Teams observed"
           value={`${observedTeams} / ${totalTeams}`}

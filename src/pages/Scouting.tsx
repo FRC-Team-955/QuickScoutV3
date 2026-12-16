@@ -1,3 +1,4 @@
+import { showSuccess } from "@/components/SuccessFeedback";
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, Play, ShieldCheck, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -421,6 +422,7 @@ export default function Scouting({
                     });
                   }).then((saved) => {
                     if (saved) {
+                      showSuccess(isEditing ? "Changes saved on this device" : "Report saved on this device");
                       if (returnHash) {
                         window.location.hash = returnHash;
                       } else {
@@ -666,24 +668,10 @@ export default function Scouting({
                     )}
                     <p>
                       {myQueueEntry
-                        ? `You will scout ${myQueueMode === "subjective" ? "Subjective" : "Objective"} for Team ${myQueueEntry[3]} in ${
-                            myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]
-                          }${
-                            mySlotIndex >= 0
-                              ? ` (${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`})`
-                              : ""
-                          }${
-                            myQueueMode === "subjective"
-                              ? " (pulled in from slot 7+ after Objective filled)."
-                              : "."
-                          } Scouting opens automatically when lead starts the match.`
+                        ? `${myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}${mySlotIndex >= 0 ? ` · ${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`}` : ""} · Ready, waiting for lead`
                         : previewEntry
-                          ? `Next open slot: ${previewMatch ? matchLabel(previewMatch) : previewEntry[2]}${
-                              previewSlotIndex >= 0
-                                ? ` (${previewSlotIndex < 3 ? `Red ${previewSlotIndex + 1}` : `Blue ${previewSlotIndex - 2}`})`
-                                : ""
-                            } (${previewEntry[4] === "subjective" ? "Subjective" : "Objective"}).`
-                          : "Join the queue to claim the next open slot across upcoming matches."}
+                          ? `${previewMatch ? matchLabel(previewMatch) : previewEntry[2]} · Join to claim this assignment`
+                          : "Join to get your next assignment."}
                     </p>
                   </div>
                 </>
