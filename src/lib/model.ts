@@ -1,3 +1,4 @@
+import { compareMatches } from "./tba";
 import type { NexusStatus } from "./nexus";
 export type Mode = "objective" | "subjective" | "pit";
 
@@ -59,7 +60,7 @@ export type Draft = {
   ownerUid: string;
   returnTo?: string;
 };
-export type Report = Draft & { scoutId: string; scoutName: string; submittedAt: number };
+export type Report = Draft & { scoutId: string; scoutName: string; submittedAt: number; editedAt?: number; editedBy?: string };
 export type QueueMode = Exclude<Mode, "pit">;
 export type QueueEntry = [
   uid: string,
@@ -142,6 +143,7 @@ export type EventPicklist = {
 };
 
 export type AnalyticsWorkspace = {
+  currentEventKey?: string;
   view: "teams" | "matchup" | "charts" | "reports";
   reportMode: "all" | Mode;
   chart: "fuel" | "consistency" | "bubble";
@@ -279,7 +281,7 @@ export function applyPublishedSchedule(session: Session, published: PublishedSch
     || (incomingPlan.day === savedPlan.day && incomingPlan.updatedAt >= savedPlan.updatedAt));
   const existingEvent = session.events[published.eventKey];
   const existingById = new Map((existingEvent?.matches ?? []).map((match) => [match.id, match]));
-  const mergedMatches = published.matches.map((match) => {
+  const mergedMatches = [...published.matches].sort(compareMatches).map((match) => {
     const local = existingById.get(match.id);
     if (!local) return match;
     return {
@@ -542,7 +544,7 @@ export function suggestTeam(session: Session, match: Match, mode: Mode, uid?: st
   return ranked[0] ?? null;
 }
 
-export function submitDraft(session: Session, now = Date.now()): Session {
+export function submitDraft(session: Session, now = Date.now(), editor?: string): Session {
   if (!session.draft || !session.name.trim()) throw new Error("A scout name and draft are required.");
   const { returnTo: _returnTo, ...draftFields } = session.draft;
   const existing = session.reports.find((report) => report.id === session.draft!.id);
@@ -554,7 +556,8 @@ export function submitDraft(session: Session, now = Date.now()): Session {
         team: draftFields.team,
         eventKey: draftFields.eventKey ?? existing.eventKey,
         values: draftFields.values,
-        submittedAt: now,
+        editedAt: now,
+        editedBy: editor ?? session.name,
       }
     : {
         ...draftFields,
@@ -587,7 +590,7 @@ export function applyEvent(session: Session, event: EventData): Session {
           (match) => match.manual && !event.matches.some((item) => item.id === match.id),
         )
       : [];
-  const next = { ...event, matches: [...event.matches, ...manual] };
+  const next = { ...event, matches: [...event.matches, ...manual].sort(compareMatches) };
   return {
     ...session,
     eventKey: event.key,
@@ -601,4 +604,19 @@ export function applyEvent(session: Session, event: EventData): Session {
       [event.key]: next,
     },
   };
+}
+
+
+export function removePitAuto(values: Draft["values"], index: number): Draft["values"] {
+  const count = Number(values.autoCount ?? 0);
+  const next: Draft["values"] = {};
+  for (const [key, value] of Object.entries(values)) {
+    const auto = key.match(/^auto_(\d+)_(.+)$/);
+    if (!auto) next[key] = value;
+    else if (Number(auto[1]) !== index) {
+      const number = Number(auto[1]);
+      next[`auto_${number > index ? number - 1 : number}_${auto[2]}`] = value;
+    }
+  }
+  return { ...next, autoCount: Math.max(0, count - 1) };
 }

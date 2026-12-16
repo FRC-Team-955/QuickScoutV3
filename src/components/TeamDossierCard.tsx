@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useModal } from "@/lib/use-modal";
 import { ArrowDown, ArrowUp, Ban, CheckCircle2, ChevronLeft, ChevronRight, Pencil, Star, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,20 +47,9 @@ export default function TeamDossierCard({
   onEditReport?: (report: Report) => void;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+  const modalRef = useModal(true, onClose);
 
-  const scheduleById = new Map<string, Match>(session.schedule.map((m) => [m.id, m]));
+  const scheduleById = new Map<string, Match>(Object.values(session.events).flatMap(event => event.matches).concat(session.schedule).map(m => [m.id, m]));
   const objectiveReports = team.teamReports.filter((r) => r.mode === "objective");
   const subjectiveReports = team.teamReports.filter((r) => r.mode === "subjective");
   const pit = team.pitReport;
@@ -84,7 +73,7 @@ export default function TeamDossierCard({
   const autoIndexes = Array.from({ length: Math.min(12, team.pitAutoCount) }, (_, i) => i + 1);
 
   return (
-    <div
+    <div ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
@@ -121,14 +110,12 @@ export default function TeamDossierCard({
             <div className="min-w-0">
               <CardTitle id="team-dossier-title" className="truncate">
                 Team {team.team}
-                {team.name && team.name !== `Team ${team.team}` ? ` — ${team.name}` : ""}
+                {team.name && team.name !== `Team ${team.team}` ? ` ${team.name}` : ""}
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
                 {team.tbaRank !== null && <span>Rank #{team.tbaRank} ({team.tbaRecord})</span>}
-                {team.localOpr !== null && <span>Local OPR {team.localOpr.toFixed(1)}</span>}
-                {team.tbaOpr !== null && <span>TBA OPR {team.tbaOpr.toFixed(1)}</span>}
-                {team.tbaDpr !== null && <span>DPR {team.tbaDpr.toFixed(1)}</span>}
-                {team.tbaCcwm !== null && <span>CCWM {team.tbaCcwm.toFixed(1)}</span>}
+                {team.localOpr !== null && <span>Qual OPR {team.localOpr.toFixed(1)}</span>}
+                {team.localOpr === null && team.tbaOpr !== null && <span>TBA OPR {team.tbaOpr.toFixed(1)}</span>}
                 {showCustomRating && customRating !== null && (
                   <span>
                     Custom rating {customRating.toFixed(1)} ({team.matches}m)
@@ -186,7 +173,7 @@ export default function TeamDossierCard({
                   onClick={() => onToggleOut?.(team.team)}
                 >
                   <Ban size={14} />
-                  {isOut ? "DNP" : "Rule out"}
+                  {isOut ? "Restore team" : "Rule out"}
                 </Button>
               </>
             )}
@@ -214,20 +201,20 @@ export default function TeamDossierCard({
               </p>
             </div>
             <div className="metric">
-              <div className="metric-label">Consistency rating</div>
-              <strong>{team.consistency !== null ? `${team.consistency}%` : "—"}</strong>
+              <div className="metric-label">Fuel range</div>
+              <strong>{team.matches ? team.totalMin === team.totalMax ? team.totalMin.toFixed(0) : `${team.totalMin.toFixed(0)}–${team.totalMax.toFixed(0)}` : "—"}</strong>
               <p>
                 {team.matches >= 2 && team.fuelStdDev !== null
-                  ? `±${team.fuelStdDev.toFixed(1)} fuel (${team.totalMin.toFixed(0)}–${team.totalMax.toFixed(0)}, ${team.matches}m)`
+                  ? `±${team.fuelStdDev.toFixed(1)} fuel across ${team.matches} matches`
                   : `${team.matches} match${team.matches === 1 ? "" : "es"}`}
               </p>
             </div>
             <div className="metric">
-              <div className="metric-label">Climb</div>
-              <strong>{team.matches ? `L${team.climb.toFixed(1)}` : "—"}</strong>
+              <div className="metric-label">Best climb</div>
+              <strong>{team.matches ? team.maxClimb ? `L${team.maxClimb}` : "None" : "—"}</strong>
               <p>
                 {team.matches
-                  ? `${team.climbRate.toFixed(0)}% rate, Max L${team.maxClimb}, Auto ${team.autoClimbRate.toFixed(0)}%`
+                  ? `${team.climbRate.toFixed(0)}% success, Auto climb ${team.autoClimbRate.toFixed(0)}%`
                   : pit && team.pitClimb
                     ? `Pit: ${team.pitClimb}`
                     : "No data"}
@@ -244,6 +231,13 @@ export default function TeamDossierCard({
             </div>
           </div>
 
+          {(team.tbaOpr !== null || team.tbaDpr !== null || team.tbaCcwm !== null) && <details className="plain-section"><summary>TBA ratings</summary>
+            <div className="matchup-facts">
+              {team.tbaOpr !== null && <span>Official OPR {team.tbaOpr.toFixed(1)}</span>}
+              {team.tbaDpr !== null && <span>DPR {team.tbaDpr.toFixed(1)}</span>}
+              {team.tbaCcwm !== null && <span>CCWM {team.tbaCcwm.toFixed(1)}</span>}
+            </div>
+          </details>}
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3>Pit specs & autos ({team.pit})</h3>
@@ -256,13 +250,13 @@ export default function TeamDossierCard({
             </div>
             {pit ? (
               <div className="report space-y-3">
-                <div className="flex flex-wrap gap-2">
+                <ul className="pit-facts">
                   {pitSpecs.map((spec) => (
-                    <span key={spec} className="pill">
+                    <li key={spec}>
                       {spec}
-                    </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
                 {autoIndexes.length > 0 && (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {autoIndexes.map((idx) => {
@@ -276,7 +270,7 @@ export default function TeamDossierCard({
                           <strong className="block text-foreground">Auto {idx}</strong>
                           {entries.map(([k, v]) => (
                             <p key={k} className="text-muted-foreground">
-                              <span className="text-foreground">{formatFieldLabel(k)}:</span> {String(v)}
+                              <span className="text-foreground">{formatFieldLabel(k.replace(/^auto_\d+_/, ""))}:</span> {String(v)}
                             </p>
                           ))}
                         </div>
@@ -305,7 +299,7 @@ export default function TeamDossierCard({
                     .map(([k, v]) => (
                       <div key={k}>
                         <dt>{formatFieldLabel(k)}</dt>
-                        <dd>{String(v)}</dd>
+                        <dd>{String(v).replaceAll(" | ", ", ")}</dd>
                       </div>
                     ))}
                 </dl>
@@ -336,20 +330,20 @@ export default function TeamDossierCard({
                           <strong>{match ? matchLabel(match) : report.matchId ?? "Match"}</strong>
                           <span className="text-xs text-muted-foreground">by {formatPersonName(report.scoutName)}</span>
                           {match && played(match) && (
-                            <span className="pill">
+                            <span className="text-xs text-muted-foreground">
                               TBA {match.redScore}–{match.blueScore}
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="pill">
+                          <span className="text-xs text-muted-foreground">
                             Auto {Number(report.values.autoFuel ?? 0)}, Teleop {Number(report.values.teleopFuel ?? 0)}
                           </span>
-                          <span className="pill">Climb: {String(report.values.climb || "None")}</span>
+                          <span className="text-xs text-muted-foreground">Climb: {String(report.values.climb || "None")}</span>
                           {String(report.values.defense || "None") !== "None" && (
-                            <span className="pill">Def: {String(report.values.defense)}</span>
+                            <span className="text-xs text-muted-foreground">Def: {String(report.values.defense)}</span>
                           )}
-                          {sotm && <span className="pill">SOTM</span>}
+                          {sotm && <span className="text-xs text-muted-foreground">SOTM</span>}
                           {tipped && <span className="pill text-amber-300 border-amber-500/50">Tipped</span>}
                           {dead && <span className="pill text-rose-300 border-rose-500/50">Dead</span>}
                           {isLead && onEditReport && (

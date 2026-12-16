@@ -1,3 +1,4 @@
+import { useModal } from "@/lib/use-modal";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, QrCode, X } from "lucide-react";
 import { createQRCode } from "beautiful-qr-code";
@@ -23,18 +24,7 @@ export default function OfflineShareCard({
   const [qrSvg, setQrSvg] = useState("");
   const [qrError, setQrError] = useState("");
 
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+  const modalRef = useModal(true, onClose);
 
   const pendingSet = new Set(session.outbox);
   const reports = session.reports
@@ -99,7 +89,7 @@ export default function OfflineShareCard({
   }, [payload]);
 
   return (
-    <div
+    <div ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"

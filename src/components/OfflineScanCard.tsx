@@ -1,3 +1,4 @@
+import { useModal } from "@/lib/use-modal";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw, ScanLine, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,18 +45,7 @@ export default function OfflineScanCard({
   const lastScanRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const processingRef = useRef(false);
 
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+  const modalRef = useModal(true, onClose);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,7 +95,7 @@ export default function OfflineScanCard({
           );
         } else {
           setStatusKind("warn");
-          setStatus(`Already on this device: ${label}. Queued for an identical sync retry.`);
+          setStatus(`Already on this device: ${label}.`);
         }
       } catch (error) {
         if (!cancelled) {
@@ -195,7 +185,7 @@ export default function OfflineScanCard({
   }, [cameraRetry]);
 
   return (
-    <div
+    <div ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"

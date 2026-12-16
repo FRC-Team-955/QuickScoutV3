@@ -49,7 +49,9 @@ export function validate(report: unknown): Report {
     eventKey: r.eventKey as string | undefined,
     submittedAt: r.submittedAt,
     values: r.values as Report["values"],
-    ownerUid: r.ownerUid
+    ownerUid: r.ownerUid,
+    ...(typeof r.editedAt === "number" && Number.isFinite(r.editedAt) ? { editedAt: r.editedAt } : {}),
+    ...(typeof r.editedBy === "string" ? { editedBy: r.editedBy } : {}),
   };
 }
 
@@ -196,9 +198,12 @@ export function mergeScannedReports(
   for (const report of imported) {
     if (existingIds.has(report.id)) {
       duplicates++;
-    } else added++;
-    // Any trusted scout can relay a report; keep the author's UID unchanged.
-    toQueue.push(report.id);
+    } else {
+      added++;
+      // Relay new reports without changing their author.
+      toQueue.push(report.id);
+      existingIds.add(report.id);
+    }
   }
   const nextSession = toQueue.length
     ? { ...merged, outbox: [...new Set([...merged.outbox, ...toQueue])] }

@@ -1,5 +1,6 @@
 import { matchFields } from "./fields";
 import { formatPersonName, type EventData, type Match, type Mode, type Report } from "./model";
+import { matchLabel, compareMatches } from "./tba";
 import { calculateOpr } from "./opr";
 import { pitFields } from "./pit-fields";
 
@@ -50,9 +51,10 @@ export const FIELD_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function formatFieldLabel(key: string): string {
+  if (key === "autoCount") return "Number of autos";
   const auto = key.match(/^(?:auto_(\d+)_|auto(\d+)\.)(.+)$/);
-  if (auto) return `Auto ${auto[1] ?? auto[2]}: ${FIELD_LABELS[auto[3]] ?? auto[3]}`;
-  return FIELD_LABELS[key] ?? FIELD_LABELS[key.split(".").at(-1)!] ?? key.replace(/[._]/g, " ");
+  if (auto) return `Auto ${auto[1] ?? auto[2]}: ${(FIELD_LABELS[auto[3]] ?? auto[3]).replace(/:+$/, "")}`;
+  return (FIELD_LABELS[key] ?? FIELD_LABELS[key.split(".").at(-1)!] ?? key.replace(/[._]/g, " ")).replace(/:+$/, "");
 }
 
 export type TeamSummary = {
@@ -137,7 +139,7 @@ export function summarizeTeams(
 
   const localOprMap = new Map<number, number>();
   if (options?.schedule?.length) {
-    for (const row of calculateOpr(options.schedule, options.absent ?? {})) {
+    for (const row of calculateOpr(options.schedule.filter(match => (match.level ?? "qm") === "qm"), options.absent ?? {})) {
       if (Number.isFinite(row.opr)) localOprMap.set(row.team, row.opr);
     }
   }
@@ -401,6 +403,7 @@ export function sortMetricValue(
     case "last3Total":
     case "totalMax":
     case "climb":
+      return row.matches > 0 ? row.maxClimb : null;
     case "climbRate":
     case "autoClimbRate":
     case "defense":
@@ -497,4 +500,22 @@ export function scoutRankings(reports: Report[]) {
   return [...scouts.values()]
     .map((row) => ({ ...row, total: row.objective + row.subjective + row.pit }))
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+}
+
+
+export function fuelHistory(reports: Report[], schedule: Match[]) {
+  const byId = new Map(schedule.map(match => [match.id, match]));
+  const groups = new Map<string, Report[]>();
+  for (const report of reports.filter(r => r.mode === "objective")) {
+    const key = overlapKey(report);
+    groups.set(key, [...(groups.get(key) ?? []), report]);
+  }
+  return [...groups.values()].sort((a, b) => {
+    const ma = byId.get(a[0].matchId ?? ""), mb = byId.get(b[0].matchId ?? "");
+    return ma && mb ? compareMatches(ma, mb) : a[0].submittedAt - b[0].submittedAt;
+  }).map(group => {
+    const match = byId.get(group[0].matchId ?? "");
+    const avg = (key: string) => group.reduce((sum, r) => sum + Number(r.values[key] ?? 0), 0) / group.length;
+    return { match: match ? matchLabel(match) : group[0].matchId ?? "Match", auto: avg("autoFuel"), teleop: avg("teleopFuel") };
+  });
 }

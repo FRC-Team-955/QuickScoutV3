@@ -25,12 +25,11 @@ export default function Dashboard({
   });
   const completed = matches.filter(played);
   const totalTeams = stats.length;
-  const observedTeams = stats.filter((t) => t.matches > 0 || t.pit > 0 || t.subjective > 0).length;
+  const observedTeams = stats.filter((t) => t.matches > 0).length;
   const missingObjective = stats.filter((t) => t.matches === 0);
   const missingPit = stats.filter((t) => t.pit === 0);
   const upcoming = matches.filter((match) => !played(match)).slice(0, 6);
   const nextHome = matches.find((match) => !played(match) && match.teams.includes(session.homeTeam));
-  const homeInfo = stats.find((t) => t.team === session.homeTeam);
 
   return (
     <div className="space-y-6">
@@ -44,7 +43,7 @@ export default function Dashboard({
       </div>
       <div className="metrics-grid overview-stats">
         <Metric
-          label="Teams observed"
+          label="Teams with match data"
           value={`${observedTeams} / ${totalTeams}`}
           hint={`${missingObjective.length} missing match data`}
           icon={<Users size={17} />}
@@ -101,11 +100,11 @@ export default function Dashboard({
                       <strong>
                         {team.total.toFixed(1)}
                         <small>
-                          Avg fuel{team.consistency !== null ? ` (${team.consistency}% cons)` : ""}
+                          Avg fuel
                         </small>
                       </strong>
                       <strong>
-                        {team.climbRate.toFixed(0)}%<small>Climb ({`L${team.climb.toFixed(1)}`})</small>
+                        {team.climbRate.toFixed(0)}%<small>Climb ({team.maxClimb ? `L${team.maxClimb}` : "None"})</small>
                       </strong>
                     </div>
                   </button>
@@ -123,21 +122,6 @@ export default function Dashboard({
             <CardTitle>Team {session.homeTeam} status</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex flex-wrap gap-2 text-xs">
-              {homeInfo?.tbaRank !== null && homeInfo?.tbaRank !== undefined && (
-                <span className="pill">Rank #{homeInfo.tbaRank} ({homeInfo.tbaRecord})</span>
-              )}
-              {(homeInfo?.localOpr ?? homeInfo?.tbaOpr) !== null &&
-                (homeInfo?.localOpr ?? homeInfo?.tbaOpr) !== undefined && (
-                  <span className="pill">
-                    OPR {(homeInfo!.localOpr ?? homeInfo!.tbaOpr)!.toFixed(1)}
-                  </span>
-                )}
-              {homeInfo && homeInfo.matches > 0 && (
-                <span className="pill">Avg fuel {homeInfo.total.toFixed(1)}</span>
-              )}
-            </div>
-
             {nextHome ? (
               <div className="space-y-2 text-sm">
                 <p className="text-muted-foreground">

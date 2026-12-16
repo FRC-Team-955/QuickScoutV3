@@ -24,6 +24,12 @@ export const matchLabel = (match: Match) => match.label ?? `Qual ${match.number}
 export const played = (match: Match) => (match.redScore ?? -1) >= 0 && (match.blueScore ?? -1) >= 0;
 export const teamNumber = (key: string) => Number(key.replace(/^frc/, ""));
 
+export function compareMatches(a: Match, b: Match) {
+  return order.indexOf(a.level ?? "qm") - order.indexOf(b.level ?? "qm")
+    || ((a.level ?? "qm") === "qm" ? a.number - b.number
+      : (a.setNumber ?? 0) - (b.setNumber ?? 0) || a.number - b.number);
+}
+
 export function normalizeMatches(matches: TbaMatch[]): Match[] {
   return matches
     .map((match) => ({
@@ -45,12 +51,7 @@ export function normalizeMatches(matches: TbaMatch[]): Match[] {
       redBreakdown: match.score_breakdown?.red,
       blueBreakdown: match.score_breakdown?.blue,
     }))
-    .sort(
-      (a, b) =>
-        order.indexOf(a.level!) - order.indexOf(b.level!) ||
-        a.setNumber! - b.setNumber! ||
-        a.number - b.number,
-    );
+    .sort(compareMatches);
 }
 
 export async function fetchEvent(key: string, signal: AbortSignal): Promise<EventData> {

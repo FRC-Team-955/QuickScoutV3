@@ -15,8 +15,6 @@ import {
   ArrowDown,
   ArrowDownUp,
   ArrowUp,
-  Ban,
-  CheckCircle2,
   Pencil,
   Plus,
   Star,
@@ -31,6 +29,7 @@ import {
   ALL_SCOUT_FIELDS,
   compareTeams,
   eventReports,
+  fuelHistory,
   formatFieldLabel,
   matchesFieldRule,
   overlapKey,
@@ -77,7 +76,7 @@ const OPTIONAL_COLUMNS: { key: OptionalCol; label: string; sort?: SortField }[] 
   { key: "opr", label: "OPR", sort: "opr" },
   { key: "auto", label: "Auto", sort: "auto" },
   { key: "teleop", label: "Teleop", sort: "teleop" },
-  { key: "climbLevel", label: "Climb lvl", sort: "climb" },
+  { key: "climbLevel", label: "Best climb", sort: "climb" },
   { key: "consistency", label: "Consistency", sort: "consistency" },
   { key: "stdDev", label: "Std dev (±σ)", sort: "fuelStdDev" },
   { key: "defense", label: "Defense", sort: "defense" },
@@ -90,12 +89,12 @@ const SORT_LABELS: Record<SortField, string> = {
   consistency: "Consistency rating",
   fuelStdDev: "Fuel std dev (±σ)",
   climbRate: "Climb %",
-  climb: "Avg climb level",
+  climb: "Best climb",
   deadRate: "Dead %",
   tippedRate: "Tipped %",
   matches: "Matches scouted",
-  opr: "OPR (Local or TBA)",
-  localOpr: "Local OPR",
+  opr: "Qual OPR (local, otherwise TBA)",
+  localOpr: "Local qualification OPR",
   tbaOpr: "TBA OPR",
   tbaRank: "TBA rank",
   auto: "Auto fuel",
@@ -133,6 +132,7 @@ export default function Analytics({
   onServerContact?: () => void;
 }) {
   const savedWs = session.analyticsWorkspace;
+  const savedEvent = savedWs?.currentEventKey === session.eventKey ? savedWs.eventKey : session.eventKey;
   const parsedInitial = Number(initialTeam);
 
   const defaultMatchupId = useMemo(() => {
@@ -147,7 +147,7 @@ export default function Analytics({
   const [chartSearch, setChartSearch] = useState(savedWs?.chartSearch ?? "");
   const [reportSearch, setReportSearch] = useState(savedWs?.reportSearch ?? "");
   const [scout, setScout] = useState(savedWs?.scout ?? "");
-  const [eventKey, setEventKey] = useState(savedWs?.eventKey ?? session.eventKey);
+  const [eventKey, setEventKey] = useState(savedEvent);
   const [reportSort, setReportSort] = useState(savedWs?.reportSort ?? "newest");
   const [sortBy, setSortBy] = useState<SortField>((savedWs?.sortBy as SortField) ?? "total");
   const [sortAsc, setSortAsc] = useState(savedWs?.sortAsc ?? false);
@@ -203,6 +203,7 @@ export default function Analytics({
       reportSearch,
       scout,
       eventKey,
+      currentEventKey: session.eventKey,
       reportSort,
       sortBy,
       sortAsc,
@@ -282,6 +283,8 @@ export default function Analytics({
     };
   }, []);
 
+  useEffect(() => { setEventKey(session.eventKey); setMatchupId(""); }, [session.eventKey]);
+
   const online = network;
   const picklistEventKey = eventKey === "all" ? session.eventKey : eventKey;
   const picklist: EventPicklist = session.picklistByEvent?.[picklistEventKey] ?? EMPTY_PICKLIST;
@@ -342,7 +345,7 @@ export default function Analytics({
       return {
         ...curr,
         out: exists ? curr.out.filter((t) => t !== teamNumber) : [...curr.out, teamNumber],
-        starred: exists ? curr.starred : curr.starred.filter((t) => t !== teamNumber),
+        starred: curr.starred,
       };
     });
   }
@@ -557,19 +560,7 @@ export default function Analytics({
   const barChartTeams = chartTeams.slice(0, 20);
   const singleSelectedTeam = chartTeams.length === 1 && chartSearch.trim() ? chartTeams[0] : null;
 
-  const singleTeamObjective = useMemo(() => {
-    if (!singleSelectedTeam) return [];
-    return singleSelectedTeam.teamReports
-      .filter((r) => r.mode === "objective")
-      .sort((a, b) => a.submittedAt - b.submittedAt);
-  }, [singleSelectedTeam]);
-
-  const trend = singleTeamObjective.map((report, index) => ({
-    observation: index + 1,
-    auto: Number(report.values.autoFuel ?? 0),
-    teleop: Number(report.values.teleopFuel ?? 0),
-    team: report.team,
-  }));
+  const trend = fuelHistory(singleSelectedTeam?.teamReports ?? [], activeSchedule);
 
   const dossierIndex =
     dossierTeam !== null ? filteredTeams.findIndex((row) => row.team === dossierTeam) : -1;
@@ -648,9 +639,9 @@ export default function Analytics({
 
       <div className="view-tabs">
         {([
-          ["teams", `Team ranking (${filteredTeams.length})`],
-          ["matchup", "Matchup brief"],
-          ["charts", "Charts"],
+          ["teams", `Teams (${filteredTeams.length})`],
+          ["matchup", "Matchup"],
+          ["charts", "Fuel chart"],
           ["reports", `Reports (${reportList.length})`],
         ] as const).map(([key, label]) => (
           <button key={key} aria-pressed={view === key} onClick={() => { setView(key); if (key === "matchup" && eventKey === "all") setEventKey(session.eventKey); }}>
@@ -676,10 +667,18 @@ export default function Analytics({
             <select className="field" value={eventKey} onChange={(event) => setEventKey(event.target.value)}>
               {view !== "matchup" && <option value="all">All events</option>}
               {events.map((key) => (
-                <option key={key}>{key}</option>
+                <option key={key} value={key}>{session.events[key]?.name ?? key}</option>
               ))}
             </select>
           </label>
+        {isLead && view === "teams" && <label>Availability
+          <select className="field" value={showRuledOut ? "all" : hidePicked ? "available" : "picked"}
+            onChange={e => { setShowRuledOut(e.target.value === "all"); setHidePicked(e.target.value === "available"); }}>
+            <option value="available">Available teams</option>
+            <option value="picked">Include picked teams</option>
+            <option value="all">Include picked & ruled-out</option>
+          </select>
+        </label>}
         {isLead && view === "teams" && <label className="option-check">
           <input type="checkbox" checked={onlyStarred} onChange={event => {
             const next = event.target.checked;
@@ -690,7 +689,7 @@ export default function Analytics({
         </label>}
       </div>
       {view === "teams" && (activeFilterCount > 0 || search || onlyStarred) && <div className="results-filter-status">
-        <span>{filteredTeams.length} teams match{activeFilterCount ? ` · ${activeFilterCount} filters applied` : ""}</span>
+        <span>{filteredTeams.length} teams match{activeFilterCount ? ` / ${activeFilterCount} filters applied` : ""}</span>
         <Button size="sm" variant="ghost" onClick={clearAllFilters}>Clear filters</Button>
       </div>}
       {view === "teams" && <>
@@ -787,8 +786,11 @@ export default function Analytics({
             <input type="checkbox" checked onChange={() => setPitFilters(current => ({ ...current, [key]: false }))} />{label}
           </label>)}
         </div>
+      </>}
+
+      {view === "teams" && <div className="analytics-tools">
               <details className="plain-section">
-                <summary>Search a specific report field{fieldRules.length ? ` (${fieldRules.length} rules)` : ""}</summary>
+                <summary>Report field{fieldRules.length ? ` (${fieldRules.length} rules)` : ""}</summary>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="min-w-[210px] flex-1 space-y-1">
                     Field
@@ -876,12 +878,8 @@ export default function Analytics({
                   </div>
                 )}
               </details>
-        {isLead && <div className="flex flex-wrap gap-4">
-          <label className="option-check"><input type="checkbox" checked={!hidePicked} onChange={event => setHidePicked(!event.target.checked)} />Include picked teams ({picklist.picked.length})</label>
-          <label className="option-check"><input type="checkbox" checked={showRuledOut} onChange={event => setShowRuledOut(event.target.checked)} />Include ruled-out teams ({picklist.out.length})</label>
-        </div>}
         <details className="plain-section">
-          <summary>Table settings & download</summary>
+          <summary>Columns & sort</summary>
           <div className="filter-bar">
           <label>
             Sort by
@@ -948,7 +946,7 @@ export default function Analytics({
         </Button>
         </details>
         <details className="plain-section">
-          <summary>Custom team rating{customRating ? " · enabled" : ""}</summary>
+          <summary>Custom rating{customRating ? " / enabled" : ""}</summary>
           <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
@@ -1003,12 +1001,11 @@ export default function Analytics({
               </div>
             </div>
         </details>
-      </>}
-
+      </div>}
       {view === "teams" && (
         <Card>
           <CardHeader>
-            <CardTitle>Teams <span className="text-sm font-normal text-muted-foreground">{filteredTeams.length} · {eventKey} · {SORT_LABELS[sortBy]} {sortAsc ? "↑" : "↓"}</span></CardTitle>
+            <CardTitle>Teams ({filteredTeams.length})</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="table-wrap">
@@ -1035,7 +1032,7 @@ export default function Analytics({
                     )}
                     {visibleCols.has("opr") && (
                       <th className="cursor-pointer" onClick={() => toggleHeaderSort("opr")}>
-                        OPR{sortIndicator("opr")}
+                        Qual OPR{sortIndicator("opr")}
                       </th>
                     )}
                     {visibleCols.has("auto") && (
@@ -1059,7 +1056,7 @@ export default function Analytics({
                     </th>
                     {visibleCols.has("climbLevel") && (
                       <th className="cursor-pointer" onClick={() => toggleHeaderSort("climb")}>
-                        Climb lvl{sortIndicator("climb")}
+                        Best climb{sortIndicator("climb")}
                       </th>
                     )}
                     {visibleCols.has("consistency") && (
@@ -1099,7 +1096,8 @@ export default function Analytics({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                aria-label={`Shortlist Team ${row.team}`}
+                                aria-label={`${starIndex >= 0 ? "Remove" : "Add"} Team ${row.team} ${starIndex >= 0 ? "from" : "to"} shortlist`}
+                                aria-pressed={starIndex >= 0}
                                 className={starIndex >= 0 ? "text-amber-300 font-semibold text-xs flex items-center gap-0.5" : "text-muted-foreground"}
                                 onClick={() => toggleStar(row.team)}
                               >
@@ -1128,30 +1126,13 @@ export default function Analytics({
                                   </button>
                                 </>
                               )}
-                              <button
-                                type="button"
-                                aria-label={`Mark Team ${row.team} picked`}
-                                title={isPicked ? "Picked" : "Mark picked"}
-                                className={isPicked ? "text-emerald-400" : "text-muted-foreground"}
-                                onClick={() => togglePicked(row.team)}
-                              >
-                                <CheckCircle2 size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Rule out Team ${row.team}`}
-                                title={isOut ? "Ruled out (DNP)" : "Rule out (DNP)"}
-                                className={isOut ? "text-rose-400" : "text-muted-foreground"}
-                                onClick={() => toggleOut(row.team)}
-                              >
-                                <Ban size={14} />
-                              </button>
                             </div>
                           </td>
                         )}
                         <td>
                           <button className="text-left" onClick={() => setDossierTeam(row.team)}>
                             <b className="text-primary">{row.team}</b>
+                            {(isPicked || isOut) && <small className="block text-muted-foreground">{isPicked ? "Picked" : "Ruled out"}</small>}
                             {row.name && row.name !== `Team ${row.team}` && (
                               <span className="block text-[11px] text-muted-foreground max-w-[140px] truncate">
                                 {row.name}
@@ -1199,7 +1180,7 @@ export default function Analytics({
                         <td>{row.matches ? number(row.last3Total) : "—"}</td>
                         <td>{row.matches ? `${row.climbRate.toFixed(0)}%` : "—"}</td>
                         {visibleCols.has("climbLevel") && (
-                          <td>{row.matches ? `L${row.climb.toFixed(1)}` : row.pitClimb || "—"}</td>
+                          <td>{row.matches ? row.maxClimb ? `L${row.maxClimb}` : "None" : row.pitClimb || "—"}</td>
                         )}
                         {visibleCols.has("consistency") && (
                           <td>{row.consistency !== null ? `${row.consistency}%` : "—"}</td>
@@ -1234,6 +1215,8 @@ export default function Analytics({
           </CardContent>
         </Card>
       )}
+
+
 
       {view === "matchup" && (
         <Card>
@@ -1273,33 +1256,22 @@ export default function Analytics({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <strong>
                               Team {teamNum}
-                              {info?.name && info.name !== `Team ${teamNum}` ? ` — ${info.name}` : ""}
+                              {info?.name && info.name !== `Team ${teamNum}` ? ` ${info.name}` : ""}
                               {teamNum === session.homeTeam ? " (Us)" : ""}
                             </strong>
                             <span className="text-xs text-muted-foreground">
                               {info?.tbaRank !== null && info?.tbaRank !== undefined ? `#${info.tbaRank}, ` : ""}
-                              OPR {info?.localOpr?.toFixed(1) ?? info?.tbaOpr?.toFixed(1) ?? "—"}
+                              {info?.localOpr !== null && info?.localOpr !== undefined ? `Qual OPR ${info.localOpr.toFixed(1)}` : info?.tbaOpr !== null && info?.tbaOpr !== undefined ? `TBA OPR ${info.tbaOpr.toFixed(1)}` : ""}
                             </span>
                           </div>
-                          <div className="flex flex-wrap gap-1.5 text-xs">
-                            <span className="pill">
-                              Fuel {info?.matches ? info.total.toFixed(1) : "—"} (Auto {info?.matches ? info.auto.toFixed(1) : "—"})
-                            </span>
-                            {info?.consistency !== null && info?.consistency !== undefined && (
-                              <span className="pill">
-                                Cons {info.consistency}% (±{info.fuelStdDev?.toFixed(1)})
-                              </span>
-                            )}
-                            <span className="pill">
-                              Climb {info?.matches ? `L${info.climb.toFixed(1)} (${info.climbRate.toFixed(0)}%)` : info?.pitClimb || "—"}
-                            </span>
-                            {info && info.deadRate > 0 && (
-                              <span className="pill text-rose-300 border-rose-500/50">
-                                Dead {info.deadRate.toFixed(0)}%
-                              </span>
-                            )}
-                            {info?.underTrench && <span className="pill">Trench</span>}
-                            {info?.pitAutoCount ? <span className="pill">{info.pitAutoCount} autos</span> : null}
+                          <div className="matchup-facts">
+                            {info?.matches ? <>
+                              <span>Fuel <b>{info.total.toFixed(1)}</b> <small>Auto {info.auto.toFixed(1)}</small></span>
+                              <span>Best climb <b>{info.maxClimb ? `L${info.maxClimb}` : "None"}</b> <small>{info.climbRate.toFixed(0)}% success</small></span>
+                              {info.deadRate > 0 && <span className="text-amber-300">Stopped in {info.deadRate.toFixed(0)}% of matches</span>}
+                            </> : <span>No match reports</span>}
+                            {info?.underTrench && <span>Fits under trench</span>}
+                            {!!info?.pitAutoCount && <span>{info.pitAutoCount} auto{info.pitAutoCount === 1 ? "" : "s"}</span>}
                           </div>
                         </button>
                       );
@@ -1318,16 +1290,18 @@ export default function Analytics({
         <>
           <Card>
             <CardHeader>
-              <CardTitle>{singleSelectedTeam ? `Team ${singleSelectedTeam.team} fuel history` : "Fuel by team · top 20"}</CardTitle>
+              <CardTitle>{singleSelectedTeam ? `Team ${singleSelectedTeam.team} fuel history` : "Fuel by team (top 20)"}</CardTitle>
             </CardHeader>
             <CardContent>
-              {chartTeams.length ? (
+              {singleSelectedTeam && trend.length === 1 ? (
+                <div className="matchup-facts"><strong>{trend[0].match}</strong><span>Auto {trend[0].auto}</span><span>Teleop {trend[0].teleop}</span><span>Total {trend[0].auto + trend[0].teleop} fuel</span></div>
+              ) : chartTeams.length ? (
                 <div className="chart-height">
                   <ResponsiveContainer width="100%" height="100%">
                     {singleSelectedTeam ? (
                       <LineChart data={trend}>
                         <CartesianGrid stroke="#2a3544" vertical={false} />
-                        <XAxis dataKey="observation" />
+                        <XAxis dataKey="match" />
                         <YAxis />
                         <Tooltip contentStyle={tooltip} />
                         <Legend />
@@ -1392,10 +1366,6 @@ export default function Analytics({
                 <option value="fuel">Most fuel</option>
               </select>
               </label>
-              <Button variant="outline" disabled={!reportList.length} onClick={() => download(`quickscout-${eventKey}-reports.csv`, reportCsv(reportList), "text/csv;charset=utf-8")}>Download reports (.csv)</Button>
-              <Button variant="ghost" onClick={() => setJson(!json)}>
-                {json ? "Readable view" : "View JSON"}
-              </Button>
             </div>
           </CardHeader>
           <CardContent>
@@ -1412,25 +1382,26 @@ export default function Analytics({
                   const canDelete = isLead || session.outbox.includes(report.id);
                   const pendingOnly = session.outbox.includes(report.id);
                   const match = activeSchedule.find(item => item.id === report.matchId);
-                  const answers = Object.entries(report.values).filter(([, value]) => String(value ?? "").trim() !== "");
+                  const answers = Object.entries(report.values).filter(([key, value]) => key !== "autoCount" && String(value ?? "").trim() !== "");
                   return (
                     <details key={report.id} className="report report-entry">
                       <summary>
-                        <b>Team {report.team}</b>
-                        <span> · {match ? matchLabel(match) : report.matchId ?? "Pit interview"}</span>
-                        <small>
-                          <span className="capitalize">{report.mode}</span> · {formatPersonName(report.scoutName)} · {report.submittedAt
-                            ? new Date(report.submittedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-                            : "Unknown time"}
-                          {eventKey === "all" && ` · ${report.eventKey ?? "demo"}`}
-                          {pendingOnly && <span className="text-amber-300"> · Waiting to upload</span>}
+                        <span className="report-title"><b>Team {report.team}</b><span>{match ? matchLabel(match) : report.matchId ?? "Pit interview"}</span></span>
+                        <small className="report-meta">
+                          {report.mode !== "pit" && <span className="capitalize">{report.mode}</span>}
+                          <span>{formatPersonName(report.scoutName)}</span>
+                          <time>{new Date(report.submittedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
+                          {eventKey === "all" && <span>{session.events[report.eventKey ?? "demo"]?.name ?? report.eventKey ?? "Demo event"}</span>}
+                          {pendingOnly && <span className="text-amber-300">Waiting to upload</span>}
                         </small>
                       </summary>
+                      {report.editedAt && <p className="report-context">Edited by {formatPersonName(report.editedBy)} on {new Date(report.editedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+
                       <dl className="report-values">
                         {answers.map(([key, value]) => (
                             <div key={key}>
                               <dt>{formatFieldLabel(key)}</dt>
-                              <dd>{String(value)}</dd>
+                              <dd>{String(value).replaceAll(" | ", ", ")}</dd>
                             </div>
                           ))}
                       </dl>
@@ -1481,6 +1452,11 @@ export default function Analytics({
                 })}
               </div>
             )}
+            <div className="report-actions">              <Button variant="outline" disabled={!reportList.length} onClick={() => download(`quickscout-${eventKey}-reports.csv`, reportCsv(reportList), "text/csv;charset=utf-8")}>Download reports (.csv)</Button>
+              <Button variant="ghost" onClick={() => setJson(!json)}>
+                {json ? "Readable view" : "View JSON"}
+              </Button>
+</div>
             {!reportList.length && <p className="empty">No reports match these filters.</p>}
           </CardContent>
         </Card>

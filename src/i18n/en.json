@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "Nah",
+  "climbNone": "None",
   "sizeConstraints": "Size Constraints",
   "underTrenchHeight": "Under Trench height (22.25\")",
   "overBump": "Over the Bump",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "Any other observations from pit scouting?",
   "yes": "Yes",
   "no": "No",
-  "selectOption": "Select an option"
+  "selectOption": "Select an option",
+  "removeAuto": "Remove auto",
+  "saveChanges": "Save changes",
+  "saveForUpload": "Save for upload",
+  "savedOnDevice": "Saved on this device",
+  "saving": "Saving…"
 }

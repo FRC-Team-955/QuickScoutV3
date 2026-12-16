@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { eventReports, summarizeTeams } from "@/lib/analytics";
-import { matchLabel } from "@/lib/tba";
+import { compareMatches, matchLabel } from "@/lib/tba";
 import { mergeScannedReports, parseReports } from "@/lib/transfer";
 import { applyEvent, applyPublishedSchedule, formatPersonName, matchMatchesQueue, type Session } from "@/lib/model";
 import { changeSession } from "@/lib/storage";
@@ -33,8 +33,8 @@ export default function Lead({
   onOpenScan?: () => void;
 }) {
   const [eventKey, setEventKey] = useState(session.eventKey === "demo" ? "2026joh" : session.eventKey);
-  const [teams, setTeams] = useState("955, 749, 997, 2471, 1540, 2046");
-  const [matchNumber, setMatchNumber] = useState("4");
+  const [teams, setTeams] = useState("");
+  const [matchNumber, setMatchNumber] = useState(String(Math.max(0, ...session.schedule.filter(m => (m.level ?? "qm") === "qm").map(m => m.number)) + 1));
   const [message, setMessage] = useState("");
   const [queueBusy, setQueueBusy] = useState(false);
   const [queueMessage, setQueueMessage] = useState("");
@@ -221,7 +221,7 @@ export default function Lead({
       });
       if (saved) {
         setMessage(
-          `Processed ${reports.length} reports: ${outcome.added} added (${outcome.queued} queued for sync), ${outcome.duplicates} existing kept.`,
+          `Processed ${reports.length} report${reports.length === 1 ? "" : "s"}: ${outcome.added} added (${outcome.queued} queued for sync), ${outcome.duplicates} existing kept.`,
         );
       }
     } catch (error) {
@@ -236,6 +236,56 @@ export default function Lead({
           {session.offline ? "Offline" : network ? "Online" : "No network"}
         </span>
       </div>
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <Radio size={19} />
+              Collection mode
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className={`mode-panel ${session.offline ? "offline" : ""}`}>
+              <span className="status-dot" />
+              <strong>{session.offline ? "Offline collection" : "Online collection"}</strong>
+              <p>
+                {session.offline
+                  ? "Use saved stations and schedule. Reports upload when a connection is available."
+                  : "Assign from the live queue while connected."}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={saving || modeBusy}
+                onClick={() => void pushCollectionMode(!session.offline)}
+              >
+                {modeBusy
+                  ? "Updating mode…"
+                  : session.offline
+                    ? network
+                      ? "Push online mode to everyone"
+                      : "Switch to online collection"
+                    : network
+                      ? "Push offline mode to everyone"
+                      : "Switch to offline collection"}
+              </Button>
+              {network && (
+                <Button
+                  variant="ghost"
+                  disabled={saving || modeBusy}
+                  onClick={() => void pushCollectionMode(session.offline)}
+                >
+                  Re-push current mode
+                </Button>
+              )}
+            </div>
+            {modeMessage && (
+              <p role="status" className="notice">
+                {modeMessage}
+              </p>
+            )}
+          </CardContent>
+        </Card>
       <Card>
         <CardHeader className="flex-row items-center justify-between gap-3">
           <CardTitle>Live queue & match control</CardTitle>
@@ -277,12 +327,9 @@ export default function Lead({
                   <li key={uid} className="report flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <strong>{formatPersonName(info.name)}</strong>{" "}
-                      <small className="font-mono text-muted-foreground" title={uid}>
-                        ({uid.slice(0, 8)})
-                      </small>
                     </div>
                     <span className="text-sm">
-                      Team <b>{info.team}</b>{" "}
+                      {reports.some(r => r.ownerUid === uid && r.matchId === session.activeMatch?.matchId && r.mode === (info.mode ?? "objective") && r.submittedAt >= session.activeMatch.startedAt) ? "Submitted" : "Scouting"} Team <b>{info.team}</b>{" "}
                       <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
                         ({info.mode === "subjective" ? "Subjective" : "Objective"})
                       </span>
@@ -292,13 +339,13 @@ export default function Lead({
               </ul>
             </div>
           )}
-          <div className="report flex flex-wrap justify-between gap-3">
+          <div className="device-sync-line">
             <strong>{formatPersonName(session.name) || "This device"}</strong>
             <span>
               {session.draft ? `Scouting ${session.draft.team}` : "Available"}, {session.outbox.length}{" "}
               pending,{" "}
               {session.lastSync
-                ? `synced ${new Date(session.lastSync).toLocaleTimeString()}`
+                ? `synced ${new Date(session.lastSync).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
                 : "never synced"}
             </span>
           </div>
@@ -319,13 +366,10 @@ export default function Lead({
                         #{index + 1}
                       </span>
                       <strong>{formatPersonName(scoutName)}</strong>{" "}
-                      <small className="font-mono text-muted-foreground" title={uid}>
-                        ({uid.slice(0, 8)})
-                      </small>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`pill ${
+                        className={`text-xs ${
                           resolvedMode === "subjective"
                             ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
                             : "border-sky-500/40 text-sky-300"
@@ -334,7 +378,7 @@ export default function Lead({
                         {resolvedMode === "subjective" ? "Subjective" : "Objective"}
                       </span>
                       {resolvedMode === "objective" && entryOptIn && (
-                        <span className="pill">Subj OK</span>
+                        <span className="text-xs text-muted-foreground">Subjective available</span>
                       )}
                       <span className="text-sm">
                         {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}, Team{" "}
@@ -361,8 +405,8 @@ export default function Lead({
         </CardContent>
       </Card>
       <OfflinePlanCard session={session} />
-      <details className="plain-section event-setup">
-        <summary>Event setup & collection mode</summary>
+      <details className="plain-section event-setup" open={!session.schedule.length}>
+        <summary>Event setup</summary>
         <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -390,7 +434,7 @@ export default function Lead({
                   if (ok && network) await syncPublishedSchedule();
                 }}
               >
-                {source.loading ? "Loading event…" : "Load event from TBA"}
+                {source.loading ? "Loading event…" : "Load & publish event"}
               </Button>
               <Button
                 variant="outline"
@@ -401,6 +445,7 @@ export default function Lead({
                 Publish schedule
               </Button>
             </div>
+            {queueMessage && <p role="status" className="text-sm">{queueMessage}</p>}
             {source.error && (
               <p className="text-amber-300" role="alert">
                 {source.error}
@@ -441,56 +486,7 @@ export default function Lead({
             </label>
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <Radio size={19} />
-              Collection mode
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className={`mode-panel ${session.offline ? "offline" : ""}`}>
-              <span className="status-dot" />
-              <strong>{session.offline ? "Offline collection" : "Online collection"}</strong>
-              <p>
-                {session.offline
-                  ? "Rely on the local schedule without live queue or auto-start. Background sync, TBA refreshes, and Pit display still work when connected."
-                  : "Live queue, continuous sync, and API refreshes active when connected."}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={saving || modeBusy}
-                onClick={() => void pushCollectionMode(!session.offline)}
-              >
-                {modeBusy
-                  ? "Updating mode…"
-                  : session.offline
-                    ? network
-                      ? "Push online mode to everyone"
-                      : "Switch to online collection"
-                    : network
-                      ? "Push offline mode to everyone"
-                      : "Switch to offline collection"}
-              </Button>
-              {network && (
-                <Button
-                  variant="ghost"
-                  disabled={saving || modeBusy}
-                  onClick={() => void pushCollectionMode(session.offline)}
-                >
-                  Re-push current mode
-                </Button>
-              )}
-            </div>
-            {modeMessage && (
-              <p role="status" className="notice">
-                {modeMessage}
-              </p>
-            )}
-          </CardContent>
-        </Card>
+
         </div>
       </details>
       <Card className="coverage-section">
@@ -587,26 +583,22 @@ export default function Lead({
                 )
               }
               onClick={async () => {
-                const saved = await change((current) =>
-                  current.schedule.some(
-                    (match) => (match.level ?? "qm") === "qm" && match.number === Number(matchNumber),
-                  )
-                    ? current
-                    : {
-                        ...current,
-                        schedule: [
-                          ...current.schedule,
-                          {
-                            id: `${current.eventKey}_qm${matchNumber}`,
-                            number: Number(matchNumber),
-                            teams: numbers,
-                            level: "qm",
-                            manual: true,
-                          },
-                        ].sort((a, b) => a.number - b.number),
-                      },
-                );
-                if (saved && network) await syncPublishedSchedule();
+                const saved = await change((current) => {
+                  if (current.schedule.some(match => (match.level ?? "qm") === "qm" && match.number === Number(matchNumber))) return current;
+                  const schedule = [...current.schedule, {
+                    id: `${current.eventKey}_qm${matchNumber}`,
+                    number: Number(matchNumber), teams: numbers, level: "qm", manual: true,
+                  }].sort(compareMatches);
+                  const event = current.events[current.eventKey];
+                  return { ...current, schedule, events: event ? {
+                    ...current.events, [current.eventKey]: { ...event, matches: schedule },
+                  } : current.events };
+                });
+                if (saved) {
+                  setMatchNumber(String(Number(matchNumber) + 1));
+                  setTeams("");
+                  if (network) await syncPublishedSchedule();
+                }
               }}
             >
               {network ? "Add & publish match" : "Add match locally"}

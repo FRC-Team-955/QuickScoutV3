@@ -7,7 +7,7 @@ export default function MatchCard({ match, homeTeam }: { match: Match; homeTeam:
     <article className={`match-card ${active ? "home-match" : ""}`}>
       <div className="flex items-center justify-between gap-2">
         <h3>{matchLabel(match)}</h3>
-        <span className="pill">{played(match) ? "Final" : "Upcoming"}</span>
+        {!played(match) && <span className="text-xs text-muted-foreground">Upcoming</span>}
       </div>
       {[0, 1].map((side) => (
         <div key={side} className={`match-alliance ${side ? "blue-team" : "red-team"}`}>

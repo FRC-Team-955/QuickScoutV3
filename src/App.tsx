@@ -1,3 +1,4 @@
+import { useModal } from "./lib/use-modal";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, ScanLine, X } from "lucide-react";
 import SuccessFeedback from "./components/SuccessFeedback";
@@ -59,6 +60,13 @@ export default function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [confirmDeleteLocal, setConfirmDeleteLocal] = useState(false);
+  const menuRef = useModal(menuOpen, () => setMenuOpen(false));
+  useEffect(() => {
+    const mobile = window.matchMedia("(max-width: 700px)");
+    const closeOnDesktop = () => { if (!mobile.matches) setMenuOpen(false); };
+    mobile.addEventListener("change", closeOnDesktop);
+    return () => mobile.removeEventListener("change", closeOnDesktop);
+  }, []);
   const source = useEvent(session, change, network);
 
   const sessionRef = useRef(session);
@@ -636,11 +644,11 @@ useEffect(() => {
           <Menu size={21} /><span>More</span>
         </button>
       </nav>
-      {menuOpen && <div className="mobile-menu" id="mobile-menu">
+      {menuOpen && <div ref={menuRef} role="dialog" aria-modal="true" aria-label="More pages" className="mobile-menu" id="mobile-menu">
         <div className="flex items-center justify-between"><strong>QuickScout</strong>
           <Button variant="ghost" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></Button>
         </div>
-        <nav aria-label="More pages">{tabs.filter(item => item.id !== "lead" || isLead).map(item => (
+        <nav aria-label="More pages">{tabs.filter(item => !["dashboard", "scouting", "matches"].includes(item.id) && (item.id !== "lead" || isLead)).map(item => (
           <a key={item.id} href={`#${item.id}`} aria-current={page === item.id ? "page" : undefined} onClick={() => setMenuOpen(false)}>{item.label}</a>
         ))}</nav>
         <p>{formatPersonName(user.displayName ?? user.email)}</p>
@@ -671,7 +679,7 @@ useEffect(() => {
         <header className="app-header">
           <div>
             <p className="eyebrow">
-              Team {session.homeTeam} ({session.eventKey})
+              Team {session.homeTeam}
             </p>
             <h1>{event?.name ?? "Demo event"}</h1>
           </div>
@@ -690,8 +698,8 @@ useEffect(() => {
         </header>
         <details className="status-strip">
           <summary className="shell status-summary">
-            {session.outbox.length ? `${session.outbox.length} reports saved on this device · waiting to upload` : "No reports waiting to upload"}
-            <span>{network ? "Network available" : "No network"} · Details</span>
+            {session.outbox.length ? `${session.outbox.length} report${session.outbox.length === 1 ? "" : "s"} waiting to upload` : "No reports waiting to upload"}
+            <span>{network ? "Network available" : "No network"}</span>
           </summary>
           <div className="shell status-content">
             <span className={network ? "text-sky-300" : "text-amber-300"}>
@@ -825,7 +833,7 @@ useEffect(() => {
             )}
           </Suspense>
           <details className="report-tools">
-            <summary>Reports on this device · {session.reports.length}{saving ? " · Saving…" : ""}</summary>
+            <summary>Reports on this device ({session.reports.length}){saving ? " Saving…" : ""}</summary>
             <div className="backup-strip">
             <div className="flex flex-wrap gap-2">
               <Button

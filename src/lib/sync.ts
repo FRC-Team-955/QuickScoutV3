@@ -1,3 +1,4 @@
+import { compareMatches } from "./tba";
 import { deleteDoc, doc, runTransaction, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { sameReport } from "./transfer";
@@ -149,7 +150,7 @@ export function buildPublishedSchedule(session: Session): PublishedSchedule {
   const schedule: PublishedSchedule = {
     eventKey: session.eventKey,
     eventName: event?.name ?? (session.eventKey === "demo" ? "Demo event" : session.eventKey),
-    matches: session.schedule,
+    matches: [...session.schedule].sort(compareMatches),
     teams: event?.teams ?? [],
     updatedAt: event?.updatedAt || Date.now(),
     absent: session.absent,
@@ -160,7 +161,7 @@ export function buildPublishedSchedule(session: Session): PublishedSchedule {
   return schedule;
 }
 
-function serializeScheduleState(schedule: PublishedSchedule): Record<string, unknown> {
+export function serializeScheduleState(schedule: PublishedSchedule): Record<string, unknown> {
   const out: Record<string, unknown> = {
     eventKey: schedule.eventKey,
     eventName: schedule.eventName,
@@ -221,7 +222,7 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
       scheduleState = {
         eventKey: s.eventKey,
         eventName: typeof s.eventName === "string" ? s.eventName : s.eventKey,
-        matches: s.matches as Match[],
+        matches: [...s.matches as Match[]].sort(compareMatches),
         teams: Array.isArray(s.teams) ? (s.teams as PublishedSchedule["teams"]) : [],
         preferredMatchId: typeof s.preferredMatchId === "string" ? s.preferredMatchId : undefined,
         updatedAt: Number(s.updatedAt ?? 0),
@@ -305,10 +306,10 @@ export async function joinSharedQueue(
       const offlinePlan = scheduleState?.offlinePlan
         ? reserveOfflineStation(scheduleState.offlinePlan, uid, scoutName, allowSubjective) : undefined;
       const published = scheduleState && offlinePlan ? { ...scheduleState, offlinePlan } : scheduleState;
-      transaction.set(ref, {
+      transaction.update(ref, {
         participants, queue: serializeQueue(nextQueue),
-        ...(published ? { scheduleState: serializeScheduleState(published) } : {}),
-      }, { merge: true });
+        ...(offlinePlan ? { "scheduleState.offlinePlan": offlinePlan } : {}),
+      });
       return { ...parsed, scheduleState: published, participants, queue: nextQueue };
     }),
   );
@@ -340,7 +341,7 @@ export async function updateQueueSubjectivePreference(
         preferredMatchId,
         parsed.activeMatch?.matchId,
       );
-      transaction.set(ref, { participants, queue: serializeQueue(nextQueue) }, { merge: true });
+      transaction.set(ref, { participants, queue: serializeQueue(nextQueue) }, { mergeFields: ["participants", "queue"] });
       return { ...parsed, participants, queue: nextQueue };
     }),
   );
@@ -369,7 +370,7 @@ export async function leaveSharedQueue(session: Session, uid: string) {
       transaction.set(
         ref,
         { participants: remaining, queue: serializeQueue(nextQueue) },
-        { merge: true },
+        { mergeFields: ["participants", "queue"] },
       );
       return { ...parsed, participants: remaining, queue: nextQueue };
     }),
@@ -401,7 +402,7 @@ export async function publishSharedSchedule(session: Session) {
           participants: parsed.participants,
           queue: serializeQueue(nextQueue),
         },
-        { merge: true },
+        { mergeFields: ["scheduleState", "participants", "queue"] },
       );
       return { ...parsed, scheduleState: published, queue: nextQueue };
     }),
@@ -423,7 +424,7 @@ export async function publishAbsentMarks(session: Session, absent: Record<string
       transaction.set(
         ref,
         { scheduleState: serializeScheduleState(nextScheduleState) },
-        { merge: true },
+        { mergeFields: ["scheduleState"] },
       );
       return { ...parsed, scheduleState: nextScheduleState };
     }),
@@ -501,7 +502,7 @@ export async function startQueuedMatch({
           queue: serializeQueue(nextQueue),
           scheduleState: serializeScheduleState(scheduleState),
         },
-        { merge: true },
+        { mergeFields: ["activeMatch", "participants", "queue", "scheduleState"] },
       );
       return { activeMatch: nextActiveMatch, participants: remaining, queue: nextQueue, scheduleState };
     }),
@@ -540,7 +541,7 @@ export async function endQueuedMatch(session: Session) {
           queue: serializeQueue(nextQueue),
           scheduleState: serializeScheduleState(nextScheduleState),
         },
-        { merge: true },
+        { mergeFields: ["activeMatch", "participants", "queue", "scheduleState"] },
       );
       return { activeMatch: null, participants: parsed.participants, queue: nextQueue, scheduleState: nextScheduleState };
     }),

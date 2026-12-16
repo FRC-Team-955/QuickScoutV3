@@ -8,6 +8,7 @@ export type Field = {
   placeholder?: string;
 };
 const text = (key: string, label: string, section: string): Field => ({ key, label, section, type: "text" });
+const number = (key: string, label: string, section: string): Field => ({ key, label, section, type: "number" });
 const choice = (key: string, label: string, section: string, options: string[]): Field => ({
   key,
   label,
@@ -33,10 +34,10 @@ export const matchFields: Record<Exclude<Mode, "pit">, Field[]> = {
   ],
   subjective: [
     text("autonomousEffectiveness", "Autonomous effectiveness", "Performance"),
-    text("canQuicklyScore", "Estimated fuel per cycle", "Performance"),
-    text("estimatedBPS", "Estimated balls per second", "Performance"),
-    text("canClimb", "Climb capability", "Performance"),
-    text("climbTime", "Estimated climb time", "Performance"),
+    number("canQuicklyScore", "Estimated fuel per cycle", "Performance"),
+    number("estimatedBPS", "Estimated balls per second", "Performance"),
+    text("canClimb", "Climb observations", "Performance"),
+    number("climbTime", "Estimated climb time", "Performance"),
     choice("climbLevel", "Climb level", "Performance", ["None", "L1", "L2", "L3"]),
     text("teamFocus", "Scoring, passing, defense, or a mix?", "Team dynamics"),
     text("driverSynchronization", "Driver synchronization", "Team dynamics"),
@@ -47,7 +48,7 @@ export const matchFields: Record<Exclude<Mode, "pit">, Field[]> = {
     text("allyCooperation", "Alliance cooperation", "Tactics"),
     text("robotReliability", "Robot reliability", "Observations"),
     text("robotPenalties", "Penalties", "Observations"),
-    text("autoFuel", "Estimated auto fuel", "Observations"),
+    number("autoFuel", "Estimated auto fuel", "Observations"),
     text("autoClimb", "Auto climb observations", "Observations"),
     text("teleopPassing", "Passing capability", "Observations"),
     text("gameSense", "Game sense", "Observations"),

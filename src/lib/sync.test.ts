@@ -34,7 +34,7 @@ describe("upload acknowledgments and relays", () => {
     expect(result.session.outbox).toEqual([sent.id]);
     expect(result.session.reports[0]).toEqual(sent);
     const retry = mergeScannedReports({ ...result.session, outbox: [] }, [sent], { uid: "relay", isLead: false });
-    expect(retry.session.outbox).toEqual([sent.id]);
+    expect(retry.session.outbox).toEqual([]);
     expect(retry.session.reports).toHaveLength(1);
     expect(retry.duplicates).toBe(1);
   });

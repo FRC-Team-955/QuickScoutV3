@@ -20,7 +20,7 @@ export default function Matches({ session }: { session: Session }) {
     <div className="space-y-5">
       <div className="page-heading">
         <h2>Match schedule</h2>
-        <span className="pill">{matches.length} matches</span>
+        <span className="pill">{matches.length} match{matches.length === 1 ? "" : "es"}</span>
       </div>
       <div className="filter-bar">
         <label>
@@ -62,7 +62,7 @@ export default function Matches({ session }: { session: Session }) {
           <MatchCard key={match.id} match={match} homeTeam={session.homeTeam} />
         ))}
       </div>
-      {!matches.length && <p className="empty">No matches match these filters.</p>}
+      {!matches.length && <p className="empty">No matches found.</p>}
     </div>
   );
 }

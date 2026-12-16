@@ -5,10 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import { applyPublishedSchedule, assignQueueSlots, formatPersonName, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
+import { applyPublishedSchedule, assignQueueSlots, removePitAuto, formatPersonName, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
 import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, registerOfflineStation, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
-import { languages } from "@/lib/translations";
+import { languages, translate } from "@/lib/translations";
 import type { ChangeSession } from "@/lib/use-session";
 
 export default function Scouting({
@@ -38,12 +38,12 @@ export default function Scouting({
   const [override, setOverride] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTeamInput, setManualTeamInput] = useState("");
-  const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [cancel, setCancel] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
   const [queueError, setQueueError] = useState("");
   const [values, setValues] = useState(session.draft?.values ?? {});
   const draft = session.draft;
+  const t = (key: string) => translate(key, session.language);
   const onlineQueueMode = !pit && network && !session.offline;
   const offlinePlan = session.offlinePlans?.[session.eventKey];
   const plannedStation = offlinePlan?.assignments[user];
@@ -62,7 +62,8 @@ export default function Scouting({
       } catch (error) {
         if (cancelled) return;
         setQueueError(error instanceof Error ? error.message : String(error));
-        retry = setTimeout(() => void register(), 30000);
+        if ((error as { code?: string }).code !== "permission-denied")
+          retry = setTimeout(() => void register(), 30000);
       }
     }
     void register();
@@ -145,7 +146,6 @@ export default function Scouting({
 
   async function handleJoinQueue() {
     if (queueBusy || !onlineQueueMode) return;
-    setSubmittedId(null);
     setQueueError("");
     if (!session.name.trim()) {
       setQueueError("A scout name is required.");
@@ -224,7 +224,6 @@ export default function Scouting({
   }
 
   function startManualDraft() {
-    setSubmittedId(null);
     setQueueError("");
     const chosenTeam =
       override === "custom" || !match?.teams.length
@@ -261,7 +260,6 @@ export default function Scouting({
   }
 
   function ready(selectedTeam = team) {
-    setSubmittedId(null);
     setQueueError("");
     void change((current) => {
       if (current.draft) return current;
@@ -321,12 +319,12 @@ export default function Scouting({
                 : "Pit interview"}
             </p>
             <h2>
-              {isEditing ? "Edit" : "Scout"} Team <span>{draft.team}</span>
+              {draft.mode === "pit" ? t("pitScoutingTeam").replace("{{team}}", String(draft.team)) : <>{isEditing ? "Edit" : "Scout"} Team <span>{draft.team}</span></>}
             </h2>
           </div>
           <span className="save-badge">
             <ShieldCheck size={16} />
-            {saving ? "Saving…" : isEditing ? "Editing saved report" : "Draft saved locally"}
+            {draft.mode === "pit" ? t(saving ? "saving" : "savedOnDevice") : saving ? "Saving…" : isEditing ? "Editing saved report" : "Draft saved locally"}
           </span>
         </div>
         {(draft.eventKey ?? "demo") !== session.eventKey && (
@@ -386,7 +384,7 @@ export default function Scouting({
             )}
             {draft.mode === "pit" && (
               <label className="block mb-6 max-w-xs">
-                Language
+                {t("language")}
                 <select
                   className="field mt-2"
                   value={session.language}
@@ -407,8 +405,15 @@ export default function Scouting({
               draft={{ ...draft, values }}
               update={update}
               language={session.language}
+              removeAuto={(index) => {
+                const next = removePitAuto(values, index);
+                setValues(next);
+                void change(current => current.draft?.id === draft.id
+                  ? { ...current, draft: { ...current.draft, values: next } } : current);
+              }}
             />
             <div className="form-actions">
+              <span className="draft-footer">{draft.mode === "pit" ? t(saving ? "saving" : "savedOnDevice") : saving ? "Saving…" : "Draft saved on this device"}</span>
               <Button
                 size="lg"
                 disabled={saving}
@@ -419,21 +424,19 @@ export default function Scouting({
                     return submitDraft({
                       ...current,
                       draft: { ...current.draft, values },
-                    });
+                    }, Date.now(), session.name);
                   }).then((saved) => {
                     if (saved) {
-                      showSuccess(isEditing ? "Changes saved on this device" : "Report saved on this device");
+                      if (!isEditing) showSuccess(draft.mode === "pit" ? t("savedOnDevice") : "Report saved on this device");
                       if (returnHash) {
                         window.location.hash = returnHash;
-                      } else {
-                        setSubmittedId(draft.id);
                       }
                     }
                   });
                 }}
               >
                 <Check />
-                {isEditing
+                {draft.mode === "pit" ? t(isEditing ? "saveChanges" : network && !session.offline ? "submitPitScouting" : "saveForUpload") : isEditing
                   ? "Save changes"
                   : network && !session.offline
                     ? "Submit report"
@@ -455,7 +458,7 @@ export default function Scouting({
                 }}
               >
                 <X />
-                {cancel
+                {draft.mode === "pit" ? t(cancel ? "cancelConfirm" : "cancel") : cancel
                   ? isEditing
                     ? "Confirm cancel edit"
                     : "Confirm discard draft"
@@ -546,16 +549,6 @@ export default function Scouting({
   );
   return (
     <div className="space-y-5">
-      {submittedId && (
-        <div role="status" className="notice">
-          <Check size={18} />
-          {!session.outbox.includes(submittedId)
-            ? "Report saved and synced to Firebase."
-            : network && !session.offline
-              ? "Report saved locally. Uploading to Firebase…"
-              : "Report saved locally. Waiting for upload."}
-        </div>
-      )}
       <div className="page-heading">
         <h2>{pit ? "Pit scouting" : "Match scouting"}</h2>
         <span className="pill">
@@ -631,7 +624,7 @@ export default function Scouting({
                       </span>
                       {(myQueueEntry || previewEntry) && (
                         <span
-                          className={`pill ${
+                          className={`text-xs ${
                             (myQueueEntry ? myQueueMode : previewEntry?.[4]) === "subjective"
                               ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
                               : "border-sky-500/40 text-sky-300"
@@ -666,13 +659,16 @@ export default function Scouting({
                         ))}
                       </div>
                     )}
-                    <p>
-                      {myQueueEntry
-                        ? `${myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}${mySlotIndex >= 0 ? ` · ${mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`}` : ""} · Ready, waiting for lead`
-                        : previewEntry
-                          ? `${previewMatch ? matchLabel(previewMatch) : previewEntry[2]} · Join to claim this assignment`
-                          : "Join to get your next assignment."}
-                    </p>
+                    <div className="assignment-context">
+                      {myQueueEntry ? <>
+                        <span>{myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}</span>
+                        {mySlotIndex >= 0 && <span>{mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`}</span>}
+                        <span>Waiting for lead</span>
+                      </> : previewEntry ? <>
+                        <span>{previewMatch ? matchLabel(previewMatch) : previewEntry[2]}</span>
+                        <span>Join to claim</span>
+                      </> : <span>Join to get your next assignment.</span>}
+                    </div>
                   </div>
                 </>
               ) : (
@@ -716,12 +712,12 @@ export default function Scouting({
                     </div>
                     <p>
                       {match?.time
-                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} — `
+                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, `
                         : ""}
                       {offlinePlan
                         ? plannedStation
                           ? `${stationLabel(plannedStation.station)} (${plannedStation.mode}${plannedStation.backup ? ", backup" : ""})`
-                          : "Connect once for auto-assigned station."
+                          : queueError ? "Station unavailable. Use manual fallback for now." : network ? "Getting your fallback station…" : "Connect once to get your station, or use manual fallback."
                         : "Local fallback station."}
                     </p>
                   </div>
@@ -934,7 +930,7 @@ export default function Scouting({
                   Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
                 </CardTitle>
                 <span className="pill border-emerald-500/40 text-emerald-300">
-                  {activeAssignments.length} scouting
+                  {activeAssignments.filter(([uid, info]) => !session.reports.some(r => r.ownerUid === uid && r.matchId === session.activeMatch?.matchId && r.mode === (info.mode ?? "objective") && r.submittedAt >= session.activeMatch!.startedAt)).length} scouting
                 </span>
               </CardHeader>
               <CardContent>
@@ -951,8 +947,9 @@ export default function Scouting({
                           {info.team}
                         </div>
                         <span className="text-sm font-medium">{formatPersonName(info.name)}</span>
+                        {session.reports.some(r => r.ownerUid === uid && r.matchId === session.activeMatch?.matchId && r.mode === (info.mode ?? "objective") && r.submittedAt >= session.activeMatch!.startedAt) && <span className="text-xs text-emerald-300">Submitted</span>}
                         <span
-                          className={`pill ${
+                          className={`text-xs ${
                             info.mode === "subjective"
                               ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
                               : "border-sky-500/40 text-sky-300"
@@ -961,7 +958,7 @@ export default function Scouting({
                           {info.mode === "subjective" ? "Subjective" : "Objective"}
                         </span>
                         {uid === user && (
-                          <span className="pill border-primary/50 text-primary">You</span>
+                          <span className="text-xs text-primary">You</span>
                         )}
                       </div>
                     </li>
@@ -990,11 +987,6 @@ export default function Scouting({
                         : teamIndex >= 3
                           ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
                           : "border-border bg-secondary text-foreground";
-                    const isNextMatch =
-                      !!nextQueueMatch &&
-                      (queuedMatch
-                        ? queuedMatch.id === nextQueueMatch.id
-                        : queuedMatchKey === nextQueueMatchId);
                     const resolvedMode = entryMode ?? "objective";
                     return (
                       <li
@@ -1018,7 +1010,7 @@ export default function Scouting({
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-sm font-medium truncate">{formatPersonName(scoutName)}</span>
                               <span
-                                className={`pill ${
+                                className={`text-xs ${
                                   resolvedMode === "subjective"
                                     ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
                                     : "border-sky-500/40 text-sky-300"
@@ -1026,24 +1018,13 @@ export default function Scouting({
                               >
                                 {resolvedMode === "subjective" ? "Subjective" : "Objective"}
                               </span>
-                              {resolvedMode === "objective" && entryOptIn && (
-                                <span className="pill">Subj OK</span>
-                              )}
                               {isMine && (
-                                <span className="pill border-primary/50 text-primary">You</span>
-                              )}
-                              {isNextMatch && (
-                                <span className="pill border-emerald-500/40 text-emerald-300">
-                                  Next match
-                                </span>
+                                <span className="text-xs text-primary">You</span>
                               )}
                             </div>
                             <div className="text-xs text-muted-foreground flex flex-wrap gap-2 mt-0.5">
                               <span>
                                 {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}
-                              </span>
-                              <span className="font-mono" title={uid}>
-                                ({uid.slice(0, 8)})
                               </span>
                             </div>
                           </div>

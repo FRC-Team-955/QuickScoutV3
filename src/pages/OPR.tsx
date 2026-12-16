@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import { useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import Metric from "@/components/Metric";
@@ -22,6 +23,7 @@ export default function OPR({
   onServerContact?: () => void;
   navigate?: (page: string) => void;
 }) {
+  const [attendanceSearch, setAttendanceSearch] = useState("");
   const [level, setLevel] = useState("qm");
   const [syncError, setSyncError] = useState("");
   const matches = session.schedule.filter((match) => level === "all" || (match.level ?? "qm") === level);
@@ -69,7 +71,7 @@ export default function OPR({
           </select>
         </label>
       </div>
-      <div className="metrics-grid">
+      <div className="compact-metrics">
         <Metric label="Scored matches" value={matches.filter(played).length} />
         <Metric label="Teams in calculation" value={rows.length} />
         <Metric
@@ -82,9 +84,35 @@ export default function OPR({
           {syncError}
         </p>
       )}
+      {isLead && <details className="plain-section">
+        <summary>Correct match attendance</summary>
+        <Input aria-label="Find attendance match" placeholder="Team or match number" value={attendanceSearch} onChange={e => setAttendanceSearch(e.target.value)} />
+        <div className="space-y-3 attendance-list">
+          {matches.filter(played).filter(match => !attendanceSearch.trim() || matchLabel(match).toLowerCase().includes(attendanceSearch.toLowerCase()) || match.teams.some(team => String(team) === attendanceSearch.trim())).map((match) => (
+            <details className="report" key={match.id}>
+              <summary>
+                {matchLabel(match)}: {match.redScore}–{match.blueScore}
+              </summary>
+              <div className="flex flex-wrap gap-4 mt-3">
+                {match.teams.map((team) => (
+                  <label key={team} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={session.absent[match.id]?.includes(team) ?? false}
+                      onChange={() => void toggleAbsent(match.id, team)}
+                    />
+                    {team} absent
+                  </label>
+                ))}
+              </div>
+            </details>
+          ))}
+        </div>
+      </details>}
       <Card>
         <CardHeader>
-          <CardTitle>OPR rankings</CardTitle>
+          <CardTitle>{level === "qm" ? "Qualification OPR" : "OPR rankings"}</CardTitle>
+          {level !== "qm" && <p className="text-xs text-muted-foreground">Repeated playoff partners limit how well OPR separates individual teams.</p>}
         </CardHeader>
         <CardContent>
           <div className="table-wrap">
@@ -130,32 +158,7 @@ export default function OPR({
           {!rows.length && <p className="empty">Load played TBA matches to calculate OPR.</p>}
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Who actually played?</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {matches.filter(played).map((match) => (
-            <details className="report" key={match.id}>
-              <summary>
-                {matchLabel(match)}: {match.redScore}–{match.blueScore}
-              </summary>
-              <div className="flex flex-wrap gap-4 mt-3">
-                {match.teams.map((team) => (
-                  <label key={team} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={session.absent[match.id]?.includes(team) ?? false}
-                      onChange={() => void toggleAbsent(match.id, team)}
-                    />
-                    {team} absent
-                  </label>
-                ))}
-              </div>
-            </details>
-          ))}
-        </CardContent>
-      </Card>
+
     </div>
   );
 }
