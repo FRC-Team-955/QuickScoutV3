@@ -134,7 +134,7 @@ export default function TeamDossierCard({
                   onClick={() => onToggleStar?.(team.team)}
                 >
                   <Star size={14} fill={pickRank !== null ? "currentColor" : "none"} />
-                  {pickRank !== null ? `Pick #${pickRank}` : "Shortlist"}
+                  {pickRank !== null ? `Pick #${pickRank}` : "Add to pick order"}
                 </Button>
                 {pickRank !== null && onMoveStar && (
                   <>
@@ -142,7 +142,7 @@ export default function TeamDossierCard({
                       variant="outline"
                       size="sm"
                       className="px-2"
-                      aria-label="Move up shortlist"
+                      aria-label="Move up pick order"
                       disabled={pickRank <= 1}
                       onClick={() => onMoveStar(team.team, -1)}
                     >
@@ -152,7 +152,7 @@ export default function TeamDossierCard({
                       variant="outline"
                       size="sm"
                       className="px-2"
-                      aria-label="Move down shortlist"
+                      aria-label="Move down pick order"
                       onClick={() => onMoveStar(team.team, 1)}
                     >
                       <ArrowDown size={14} />

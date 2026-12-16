@@ -104,7 +104,7 @@ const SORT_LABELS: Record<SortField, string> = {
   defense: "Defense rating",
   sotmRate: "Shoot on move %",
   score: "Custom rating",
-  pickOrder: "Shortlist order",
+  pickOrder: "Pick order",
   pitHopper: "Pit hopper size",
   pitBps: "Pit BPS",
   pitAutoCount: "Pit auto count",
@@ -685,7 +685,7 @@ export default function Analytics({
             setOnlyStarred(next);
             if (next) { setSortBy("pickOrder"); setSortAsc(true); }
             else if (sortBy === "pickOrder") { setSortBy("total"); setSortAsc(false); }
-          }} />Shortlist ({picklist.starred.length})
+          }} />Pick order ({picklist.starred.length})
         </label>}
       </div>
       {view === "teams" && (activeFilterCount > 0 || search || onlyStarred) && <div className="results-filter-status">
@@ -1096,7 +1096,7 @@ export default function Analytics({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                aria-label={`${starIndex >= 0 ? "Remove" : "Add"} Team ${row.team} ${starIndex >= 0 ? "from" : "to"} shortlist`}
+                                aria-label={`${starIndex >= 0 ? "Remove" : "Add"} Team ${row.team} ${starIndex >= 0 ? "from" : "to"} pick order`}
                                 aria-pressed={starIndex >= 0}
                                 className={starIndex >= 0 ? "text-amber-300 font-semibold text-xs flex items-center gap-0.5" : "text-muted-foreground"}
                                 onClick={() => toggleStar(row.team)}
