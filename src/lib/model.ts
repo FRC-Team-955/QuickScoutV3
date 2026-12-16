@@ -145,6 +145,8 @@ export type AnalyticsWorkspace = {
   view: "teams" | "matchup" | "charts" | "reports";
   reportMode: "all" | Mode;
   chart: "fuel" | "consistency" | "bubble";
+  chartSearch?: string;
+  reportSearch?: string;
   search: string;
   scout: string;
   eventKey: string;

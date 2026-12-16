@@ -702,15 +702,7 @@ useEffect(() => {
               ? `last reached ${new Date(lastServerContact).toLocaleTimeString()}`
               : session.offline ? "background / spotty" : "not checked"}</span>
             {usingSavedRole && <span>Using saved permissions</span>}
-            <Button
-                variant="outline"
-                disabled={downloadBusy || uploadBusy || !network}
-                onClick={() => {
-                  void syncAll(user);
-                }}
-            >
-              {downloadBusy ? "Syncing…" : "Sync"}
-            </Button>
+
             <span>
               Last sync:{" "}
               {session.lastSync

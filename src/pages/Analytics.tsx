@@ -7,12 +7,9 @@ import {
   Line,
   LineChart,
   ResponsiveContainer,
-  Scatter,
-  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
-  ZAxis,
 } from "recharts";
 import {
   ArrowDown,
@@ -20,10 +17,8 @@ import {
   ArrowUp,
   Ban,
   CheckCircle2,
-  Columns3,
   Pencil,
   Plus,
-  SlidersHorizontal,
   Star,
   Trash2,
   X,
@@ -148,8 +143,9 @@ export default function Analytics({
 
   const [view, setView] = useState<ViewTab>(savedWs?.view ?? "teams");
   const [reportMode, setReportMode] = useState<"all" | Mode>(savedWs?.reportMode ?? "all");
-  const [chart, setChart] = useState<"fuel" | "consistency" | "bubble">(savedWs?.chart ?? "fuel");
   const [search, setSearch] = useState(savedWs?.search ?? "");
+  const [chartSearch, setChartSearch] = useState(savedWs?.chartSearch ?? "");
+  const [reportSearch, setReportSearch] = useState(savedWs?.reportSearch ?? "");
   const [scout, setScout] = useState(savedWs?.scout ?? "");
   const [eventKey, setEventKey] = useState(savedWs?.eventKey ?? session.eventKey);
   const [reportSort, setReportSort] = useState(savedWs?.reportSort ?? "newest");
@@ -191,9 +187,6 @@ export default function Analytics({
   const [dossierTeam, setDossierTeam] = useState<number | null>(
     Number.isInteger(parsedInitial) && parsedInitial > 0 ? parsedInitial : null,
   );
-  const [weightsOpen, setWeightsOpen] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [columnsOpen, setColumnsOpen] = useState(false);
   const [draftRule, setDraftRule] = useState<FieldFilterRule>({
     fieldKey: "notes",
     op: "contains",
@@ -204,8 +197,10 @@ export default function Analytics({
     () => ({
       view,
       reportMode,
-      chart,
+      chart: "fuel",
       search,
+      chartSearch,
+      reportSearch,
       scout,
       eventKey,
       reportSort,
@@ -229,8 +224,9 @@ export default function Analytics({
     [
       view,
       reportMode,
-      chart,
       search,
+      chartSearch,
+      reportSearch,
       scout,
       eventKey,
       reportSort,
@@ -429,31 +425,23 @@ export default function Analytics({
   ];
 
   const scopedReports = useMemo(
-    () =>
-      eventReports(session.reports, eventKey).filter((report) => {
-        const needle = scout.trim().toLowerCase();
-        if (!needle) return true;
-        return (
-          formatPersonName(report.scoutName).toLowerCase().includes(needle) ||
-          report.scoutName.toLowerCase().includes(needle)
-        );
-      }),
-    [session.reports, eventKey, scout],
+    () => eventReports(session.reports, eventKey),
+    [session.reports, eventKey],
   );
 
   const allTeamStats = useMemo(
     () =>
       summarizeTeams(scopedReports, {
         eventTeams: eventKey === "all" ? undefined : activeEventData?.teams,
-        schedule: eventKey === "all" ? session.schedule : activeSchedule,
-        eventData: activeEventData,
+        schedule: eventKey === "all" ? undefined : activeSchedule,
+        eventData: eventKey === "all" ? undefined : activeEventData,
         absent: session.absent,
       }),
     [scopedReports, eventKey, activeEventData, session.schedule, activeSchedule, session.absent],
   );
 
-  const searchTerms = useMemo(() => {
-    const raw = search.trim().toLowerCase();
+  function searchTokens(value: string) {
+    const raw = value.trim().toLowerCase();
     if (!raw) return { numbers: [] as string[], text: "" };
     const commaNumbers = raw
       .split(/[,\s]+/)
@@ -463,7 +451,10 @@ export default function Analytics({
       numbers: isPureTeamList ? commaNumbers : [],
       text: isPureTeamList ? "" : raw,
     };
-  }, [search]);
+  }
+  const searchTerms = searchTokens(search);
+  const chartSearchTerms = searchTokens(chartSearch);
+  const reportSearchTerms = searchTokens(reportSearch);
 
   const activeFilterCount =
     (minMatches > 0 ? 1 : 0) +
@@ -471,8 +462,7 @@ export default function Analytics({
     (minClimb > 0 ? 1 : 0) +
     (minConsistency > 0 ? 1 : 0) +
     Object.values(pitFilters).filter(Boolean).length +
-    fieldRules.length +
-    (scout.trim() ? 1 : 0);
+    fieldRules.length;
 
   const filteredTeams = useMemo(() => {
     const filtered = allTeamStats.filter((row) => {
@@ -484,8 +474,8 @@ export default function Analytics({
       if (searchTerms.numbers.length && !searchTerms.numbers.includes(String(row.team))) return false;
       if (searchTerms.text && !row.searchText.includes(searchTerms.text)) return false;
       if (row.matches < minMatches) return false;
-      if (maxDeadRate !== "" && row.matches > 0 && row.deadRate > maxDeadRate) return false;
-      if (minClimb > 0 && row.climb < minClimb && row.maxClimb < minClimb) return false;
+      if (maxDeadRate !== "" && (!row.matches || row.deadRate > maxDeadRate)) return false;
+      if (minClimb > 0 && (row.matches ? row.maxClimb : row.pitClimbLevel) < minClimb) return false;
       if (minConsistency > 0 && (row.consistency === null || row.consistency < minConsistency)) return false;
       if (pitFilters.trench && !row.underTrench) return false;
       if (pitFilters.bump && !row.overBump) return false;
@@ -521,16 +511,11 @@ export default function Analytics({
     weights,
   ]);
 
-  const matchingTeamNumbers = useMemo(
-    () => new Set(filteredTeams.map((row) => row.team)),
-    [filteredTeams],
-  );
-
   const reportList = useMemo(() => {
     const list = scopedReports.filter((report) => {
       if (reportMode !== "all" && report.mode !== reportMode) return false;
-      if (searchTerms.numbers.length && !searchTerms.numbers.includes(String(report.team))) return false;
-      if (searchTerms.text) {
+      if (reportSearchTerms.numbers.length && !reportSearchTerms.numbers.includes(String(report.team))) return false;
+      if (reportSearchTerms.text) {
         const text = [
           report.team,
           formatPersonName(report.scoutName),
@@ -541,12 +526,11 @@ export default function Analytics({
         ]
           .join(" ")
           .toLowerCase();
-        if (!text.includes(searchTerms.text)) return false;
+        if (!text.includes(reportSearchTerms.text)) return false;
       }
-      if (fieldRules.length && !fieldRules.every((rule) => matchesFieldRule([report], rule))) {
-        return false;
-      }
-      if (activeFilterCount > 0 && !matchingTeamNumbers.has(report.team)) return false;
+      const scoutQuery = scout.trim().toLowerCase();
+      if (scoutQuery && !formatPersonName(report.scoutName).toLowerCase().includes(scoutQuery)
+        && !report.scoutName.toLowerCase().includes(scoutQuery)) return false;
       return true;
     });
 
@@ -562,22 +546,16 @@ export default function Analytics({
               Number(a.values.teleopFuel ?? 0)
             : b.submittedAt - a.submittedAt,
     );
-  }, [scopedReports, reportMode, searchTerms, fieldRules, activeFilterCount, matchingTeamNumbers, reportSort]);
+  }, [scopedReports, reportMode, reportSearch, scout, reportSort]);
 
   const overlaps = useMemo(() => overlappingReports(scopedReports), [scopedReports]);
 
-  const singleSelectedTeam = useMemo(() => {
-    if (searchTerms.numbers.length === 1) {
-      const n = Number(searchTerms.numbers[0]);
-      return allTeamStats.find((t) => t.team === n) ?? null;
-    }
-    if (filteredTeams.length === 1) return filteredTeams[0];
-    return null;
-  }, [searchTerms.numbers, allTeamStats, filteredTeams]);
-
-  const chartTeams = filteredTeams.filter((row) => row.matches > 0);
-  const consistencyChartTeams = filteredTeams.filter((row) => row.consistency !== null);
+  const chartTeams = allTeamStats.filter(row => row.matches > 0
+    && (!chartSearchTerms.numbers.length || chartSearchTerms.numbers.includes(String(row.team)))
+    && (!chartSearchTerms.text || row.searchText.includes(chartSearchTerms.text)))
+    .sort((a, b) => b.total - a.total || a.team - b.team);
   const barChartTeams = chartTeams.slice(0, 20);
+  const singleSelectedTeam = chartTeams.length === 1 && chartSearch.trim() ? chartTeams[0] : null;
 
   const singleTeamObjective = useMemo(() => {
     if (!singleSelectedTeam) return [];
@@ -593,16 +571,6 @@ export default function Analytics({
     team: report.team,
   }));
 
-  const bins = new Map<number, number>();
-  singleTeamObjective.forEach((report) => {
-    const bucket =
-      Math.floor((Number(report.values.autoFuel ?? 0) + Number(report.values.teleopFuel ?? 0)) / 25) * 25;
-    bins.set(bucket, (bins.get(bucket) ?? 0) + 1);
-  });
-  const distribution = [...bins]
-    .sort(([a], [b]) => a - b)
-    .map(([start, reports]) => ({ fuel: `${start}–${start + 24}`, reports }));
-
   const dossierIndex =
     dossierTeam !== null ? filteredTeams.findIndex((row) => row.team === dossierTeam) : -1;
   const activeDossier =
@@ -611,9 +579,9 @@ export default function Analytics({
       : null;
 
   const matchupObj =
-    session.schedule.find((m) => m.id === matchupId) ??
-    session.schedule.find((m) => m.id === defaultMatchupId) ??
-    session.schedule[0];
+    activeSchedule.find((m) => m.id === matchupId) ??
+    activeSchedule.find((m) => m.id === defaultMatchupId) ??
+    activeSchedule[0];
   const statsByTeam = new Map(allTeamStats.map((row) => [row.team, row]));
 
   function toggleHeaderSort(field: SortField) {
@@ -675,19 +643,7 @@ export default function Analytics({
     <div className="analytics-page space-y-5">
       <div className="page-heading">
         <h2>Scouting analytics</h2>
-        <Button
-          variant="outline"
-          disabled={view === "reports" ? !reportList.length : !filteredTeams.length}
-          onClick={() => {
-            if (view === "reports") {
-              download(`quickscout-${eventKey}-reports.csv`, reportCsv(reportList), "text/csv;charset=utf-8");
-            } else {
-              download(`quickscout-${eventKey}-teams.csv`, teamSummaryCsv(filteredTeams), "text/csv;charset=utf-8");
-            }
-          }}
-        >
-          {view === "reports" ? "Export reports CSV" : "Export teams CSV"}
-        </Button>
+
       </div>
 
       <div className="view-tabs">
@@ -697,325 +653,142 @@ export default function Analytics({
           ["charts", "Charts"],
           ["reports", `Reports (${reportList.length})`],
         ] as const).map(([key, label]) => (
-          <button key={key} aria-pressed={view === key} onClick={() => setView(key)}>
+          <button key={key} aria-pressed={view === key} onClick={() => { setView(key); if (key === "matchup" && eventKey === "all") setEventKey(session.eventKey); }}>
             {label}
           </button>
         ))}
       </div>
 
-      <div className="space-y-3">
-        <div className="filter-bar">
-          <label className="flex-1 min-w-[220px]">
-            Search teams or notes
+      <div className="analytics-search">
+          {view !== "matchup" && <label className="flex-1 min-w-[220px]">
+            {view === "reports" ? "Search reports" : view === "charts" ? "Find teams" : "Search teams or notes"}
             <Input
               placeholder="Team numbers or a keyword"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              value={view === "reports" ? reportSearch : view === "charts" ? chartSearch : search}
+              onChange={(event) => {
+                const setValue = view === "reports" ? setReportSearch : view === "charts" ? setChartSearch : setSearch;
+                setValue(event.target.value);
+              }}
             />
-          </label>
+          </label>}
           <label>
             Event
             <select className="field" value={eventKey} onChange={(event) => setEventKey(event.target.value)}>
-              <option value="all">All events</option>
+              {view !== "matchup" && <option value="all">All events</option>}
               {events.map((key) => (
                 <option key={key}>{key}</option>
               ))}
             </select>
           </label>
-          <label>
-            Sort by
-            <div className="flex gap-1.5">
-              <select
-                className="field"
-                value={sortBy}
-                onChange={(event) => {
-                  const next = event.target.value as SortField;
-                  setSortBy(next);
-                  setSortAsc(
-                    next === "team" ||
-                      next === "tbaRank" ||
-                      next === "deadRate" ||
-                      next === "tippedRate" ||
-                      next === "fuelStdDev" ||
-                      next === "pickOrder",
-                  );
-                }}
-              >
-                {Object.entries(SORT_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <Button
-                variant="outline"
-                type="button"
-                aria-label="Toggle sort direction"
-                onClick={() => setSortAsc((prev) => !prev)}
-              >
-                <ArrowDownUp size={15} />
-              </Button>
-            </div>
+        {isLead && view === "teams" && <label className="option-check">
+          <input type="checkbox" checked={onlyStarred} onChange={event => {
+            const next = event.target.checked;
+            setOnlyStarred(next);
+            if (next) { setSortBy("pickOrder"); setSortAsc(true); }
+            else if (sortBy === "pickOrder") { setSortBy("total"); setSortAsc(false); }
+          }} />Shortlist ({picklist.starred.length})
+        </label>}
+      </div>
+      {view === "teams" && (activeFilterCount > 0 || search || onlyStarred) && <div className="results-filter-status">
+        <span>{filteredTeams.length} teams match{activeFilterCount ? ` · ${activeFilterCount} filters applied` : ""}</span>
+        <Button size="sm" variant="ghost" onClick={clearAllFilters}>Clear filters</Button>
+      </div>}
+      {view === "teams" && <>
+        <div className="team-requirements">
+          <label>Add a requirement
+            <select className="field" value="" onChange={event => {
+              const key = event.target.value;
+              if (key === "matches") setMinMatches(2);
+              else if (key === "climb") setMinClimb(1);
+              else if (key === "dead") setMaxDeadRate(15);
+              else if (key === "consistency") setMinConsistency(70);
+              else if (key) setPitFilters(current => ({ ...current, [key]: true }));
+            }}>
+              <option value="">Choose a requirement…</option>
+              {!minMatches && <option value="matches">Have enough observed matches</option>}
+              {!minClimb && <option value="climb">Can climb</option>}
+              {maxDeadRate === "" && <option value="dead">Rarely stop working</option>}
+              {!minConsistency && <option value="consistency">Score consistently</option>}
+              {([
+                ["trench", "Fit under the trench"], ["bump", "Go over the bump"],
+                ["sotm", "Shoot while moving"], ["pass", "Pass fuel"],
+                ["hasPit", "Have a pit report"], ["hasSubj", "Have subjective observations"],
+              ] as const).filter(([key]) => !pitFilters[key]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
           </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant={columnsOpen || extraColumns.length > 0 ? "secondary" : "outline"}
-            onClick={() => setColumnsOpen((open) => !open)}
-          >
-            <Columns3 size={14} />
-            Columns{extraColumns.length > 0 ? ` (+${extraColumns.length})` : ""}
-          </Button>
-          <Button
-            size="sm"
-            variant={weightsOpen || customRating ? "secondary" : "outline"}
-            onClick={() => setWeightsOpen((open) => !open)}
-          >
-            <SlidersHorizontal size={14} />
-            Custom rating{customRating ? `: ${preset === "custom" ? "Custom" : RANK_PRESETS[preset].label}` : ""}
-          </Button>
-          <Button
-            size="sm"
-            variant={filtersOpen || activeFilterCount > 0 ? "secondary" : "outline"}
-            onClick={() => setFiltersOpen((open) => !open)}
-          >
-            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-          </Button>
-          {isLead && (
-            <>
-              <Button
-                size="sm"
-                variant={onlyStarred ? "default" : "outline"}
-                onClick={() => {
-                  const next = !onlyStarred;
-                  setOnlyStarred(next);
-                  if (next) {
-                    setSortBy("pickOrder");
-                    setSortAsc(true);
-                  } else if (sortBy === "pickOrder") {
-                    setSortBy("total");
-                    setSortAsc(false);
-                  }
-                }}
-              >
-                <Star size={14} />
-                Shortlist ({picklist.starred.length})
-              </Button>
-              <Button
-                size="sm"
-                variant={hidePicked ? "outline" : "secondary"}
-                onClick={() => setHidePicked((prev) => !prev)}
-              >
-                <CheckCircle2 size={14} />
-                {hidePicked ? `Hide picked (${picklist.picked.length})` : `Showing picked (${picklist.picked.length})`}
-              </Button>
-              <Button
-                size="sm"
-                variant={showRuledOut ? "secondary" : "outline"}
-                onClick={() => setShowRuledOut((prev) => !prev)}
-              >
-                <Ban size={14} />
-                {showRuledOut ? `Showing DNP (${picklist.out.length})` : `Hide DNP (${picklist.out.length})`}
-              </Button>
-            </>
-          )}
-          {(activeFilterCount > 0 || search || (isLead && onlyStarred)) && (
-            <Button size="sm" variant="ghost" onClick={clearAllFilters}>
-              Clear filters
-            </Button>
-          )}
-        </div>
-
-        {columnsOpen && (
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex flex-wrap gap-2">
-                {OPTIONAL_COLUMNS.map((col) => {
-                  const active = visibleCols.has(col.key);
-                  return (
-                    <Button
-                      key={col.key}
-                      size="sm"
-                      variant={active ? "default" : "outline"}
-                      onClick={() => {
-                        if (col.key === "customRating" && customRating && !extraColumns.includes("customRating")) {
-                          setCustomRating(false);
-                        } else {
-                          toggleExtraCol(col.key);
-                        }
-                      }}
-                    >
-                      {col.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {weightsOpen && (
-          <Card>
-            <CardContent className="pt-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-3">
-                  <strong className="text-sm">Custom rating (optional, evidence-weighted)</strong>
-                  <Button
-                    size="sm"
-                    variant={customRating ? "default" : "outline"}
-                    onClick={() => {
-                      const next = !customRating;
-                      setCustomRating(next);
-                      if (next) {
-                        setSortBy("score");
-                        setSortAsc(false);
-                      } else if (sortBy === "score") {
-                        setSortBy("total");
-                        setSortAsc(false);
-                      }
-                    }}
-                  >
-                    {customRating ? "Enabled" : "Enable custom rating"}
-                  </Button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(RANK_PRESETS).map(([key, item]) => (
-                    <Button
-                      key={key}
-                      size="sm"
-                      variant={customRating && preset === key ? "default" : "outline"}
-                      onClick={() => applyPreset(key)}
-                    >
-                      {item.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {([
-                  ["autoFuel", "Auto fuel"],
-                  ["teleopFuel", "Teleop fuel"],
-                  ["climb", "Climb level & %"],
-                  ["consistency", "Consistency"],
-                  ["opr", "OPR"],
-                  ["defense", "Defense"],
-                  ["reliability", "Dead / Tipped penalty"],
-                  ["pitBonus", "Pit capabilities"],
-                ] as const).map(([key, label]) => (
-                  <label key={key} className="block space-y-1 text-xs">
-                    <span className="flex justify-between">
-                      <span>{label}</span>
-                      <b>{weights[key].toFixed(1)}×</b>
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={5}
-                      step={0.5}
-                      value={weights[key]}
-                      className="w-full accent-primary"
-                      onChange={(e) => updateWeight(key, Number(e.target.value))}
-                    />
-                  </label>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {filtersOpen && (
-          <Card>
-            <CardContent className="pt-4 space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {minMatches > 0 && (
                 <label className="block space-y-1">
-                  Min matches scouted
+                  Matches observed
                   <select
                     className="field"
                     value={minMatches}
                     onChange={(e) => setMinMatches(Number(e.target.value))}
                   >
-                    <option value={0}>Any (including 0)</option>
+                    <option value={0}>Remove requirement</option>
                     <option value={1}>1+ match</option>
                     <option value={2}>2+ matches</option>
                     <option value={3}>3+ matches</option>
                     <option value={5}>5+ matches</option>
                   </select>
                 </label>
+            )}
+            {minClimb > 0 && (
                 <label className="block space-y-1">
-                  Min consistency
-                  <select
-                    className="field"
-                    value={minConsistency}
-                    onChange={(e) => setMinConsistency(Number(e.target.value))}
-                  >
-                    <option value={0}>Any</option>
-                    <option value={50}>50%+</option>
-                    <option value={70}>70%+</option>
-                    <option value={85}>85%+</option>
-                  </select>
-                </label>
-                <label className="block space-y-1">
-                  Min climb level
+                  Climbs at least
                   <select
                     className="field"
                     value={minClimb}
                     onChange={(e) => setMinClimb(Number(e.target.value))}
                   >
-                    <option value={0}>Any</option>
+                    <option value={0}>Remove requirement</option>
                     <option value={1}>L1+</option>
                     <option value={2}>L2+</option>
                     <option value={3}>L3</option>
                   </select>
                 </label>
+            )}
+            {maxDeadRate !== "" && (
                 <label className="block space-y-1">
-                  Max dead %
+                  Stops working in
                   <select
                     className="field"
                     value={maxDeadRate}
                     onChange={(e) => setMaxDeadRate(e.target.value === "" ? "" : Number(e.target.value))}
                   >
-                    <option value="">Any</option>
-                    <option value={0}>0% (never dead)</option>
-                    <option value={15}>≤ 15%</option>
-                    <option value={30}>≤ 30%</option>
+                    <option value="">Remove requirement</option>
+                    <option value={0}>0% of observed matches</option>
+                    <option value={15}>Up to 15% of matches</option>
+                    <option value={30}>Up to 30% of matches</option>
                   </select>
                 </label>
+            )}
+            {minConsistency > 0 && (
                 <label className="block space-y-1">
-                  Scout name
-                  <Input
-                    placeholder="Filter by scout…"
-                    value={scout}
-                    onChange={(e) => setScout(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {([
-                  ["trench", "Under trench"],
-                  ["bump", "Over bump"],
-                  ["sotm", "Shoot on move"],
-                  ["pass", "Pass fuel"],
-                  ["hasPit", "Has pit report"],
-                  ["hasSubj", "Has subjective"],
-                ] as const).map(([key, label]) => (
-                  <Button
-                    key={key}
-                    size="sm"
-                    variant={pitFilters[key] ? "default" : "outline"}
-                    onClick={() => setPitFilters((curr) => ({ ...curr, [key]: !curr[key] }))}
+                  Consistency rating
+                  <select
+                    className="field"
+                    value={minConsistency}
+                    onChange={(e) => setMinConsistency(Number(e.target.value))}
                   >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-
-              <div className="border-t border-border pt-3 space-y-2">
-                <strong className="block text-xs uppercase tracking-wider text-muted-foreground">
-                  Filter any report field
-                </strong>
+                    <option value={0}>Remove requirement</option>
+                    <option value={50}>50%+</option>
+                    <option value={70}>70%+</option>
+                    <option value={85}>85%+</option>
+                  </select>
+                </label>
+            )}
+        </div>
+        <div className="flex flex-wrap gap-3">
+          {([
+            ["trench", "Fits under trench"], ["bump", "Goes over bump"],
+            ["sotm", "Shoots while moving"], ["pass", "Passes fuel"],
+            ["hasPit", "Has pit report"], ["hasSubj", "Has subjective observations"],
+          ] as const).filter(([key]) => pitFilters[key]).map(([key, label]) => <label key={key} className="option-check">
+            <input type="checkbox" checked onChange={() => setPitFilters(current => ({ ...current, [key]: false }))} />{label}
+          </label>)}
+        </div>
+              <details className="plain-section">
+                <summary>Search a specific report field{fieldRules.length ? ` (${fieldRules.length} rules)` : ""}</summary>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="min-w-[210px] flex-1 space-y-1">
                     Field
@@ -1102,16 +875,140 @@ export default function Analytics({
                     ))}
                   </div>
                 )}
+              </details>
+        {isLead && <div className="flex flex-wrap gap-4">
+          <label className="option-check"><input type="checkbox" checked={!hidePicked} onChange={event => setHidePicked(!event.target.checked)} />Include picked teams ({picklist.picked.length})</label>
+          <label className="option-check"><input type="checkbox" checked={showRuledOut} onChange={event => setShowRuledOut(event.target.checked)} />Include ruled-out teams ({picklist.out.length})</label>
+        </div>}
+        <details className="plain-section">
+          <summary>Table settings & download</summary>
+          <div className="filter-bar">
+          <label>
+            Sort by
+            <div className="flex gap-1.5">
+              <select
+                className="field"
+                value={sortBy}
+                onChange={(event) => {
+                  const next = event.target.value as SortField;
+                  setSortBy(next);
+                  setSortAsc(
+                    next === "team" ||
+                      next === "tbaRank" ||
+                      next === "deadRate" ||
+                      next === "tippedRate" ||
+                      next === "fuelStdDev" ||
+                      next === "pickOrder",
+                  );
+                }}
+              >
+                {Object.entries(SORT_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="outline"
+                type="button"
+                aria-label="Toggle sort direction"
+                onClick={() => setSortAsc((prev) => !prev)}
+              >
+                <ArrowDownUp size={15} />
+              </Button>
+            </div>
+          </label></div>
+          <div className="space-y-3"><h3>Additional columns</h3>
+              <div className="flex flex-wrap gap-2">
+                {OPTIONAL_COLUMNS.map((col) => {
+                  const active = visibleCols.has(col.key);
+                  return (
+                    <label key={col.key} className="option-check">
+                      <input type="checkbox" checked={active} onChange={() => {
+                        if (col.key === "customRating" && customRating && !extraColumns.includes("customRating")) {
+                          setCustomRating(false);
+                        } else {
+                          toggleExtraCol(col.key);
+                        }
+                      }} />
+                      {col.label}
+                    </label>
+                  );
+                })}
               </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+            </div>
+        <Button
+          variant="outline"
+          disabled={!filteredTeams.length}
+          onClick={() => {
+            download(`quickscout-${eventKey}-teams.csv`, teamSummaryCsv(filteredTeams), "text/csv;charset=utf-8");
+          }}
+        >
+          Download team spreadsheet (.csv)
+        </Button>
+        </details>
+        <details className="plain-section">
+          <summary>Custom team rating{customRating ? " · enabled" : ""}</summary>
+          <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <strong className="text-sm">Custom rating (optional, evidence-weighted)</strong>
+                  <label className="option-check"><input type="checkbox" checked={customRating}
+                    onChange={() => {
+                      const next = !customRating;
+                      setCustomRating(next);
+                      if (next) {
+                        setSortBy("score");
+                        setSortAsc(false);
+                      } else if (sortBy === "score") {
+                        setSortBy("total");
+                        setSortAsc(false);
+                      }
+                    }} />Use custom rating</label>
+                </div>
+                <label>Preset
+                  <select className="field" value={preset} onChange={event => applyPreset(event.target.value)}>
+                    {preset === "custom" && <option value="custom">Custom</option>}
+                    {Object.entries(RANK_PRESETS).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {([
+                  ["autoFuel", "Auto fuel"],
+                  ["teleopFuel", "Teleop fuel"],
+                  ["climb", "Climb level & %"],
+                  ["consistency", "Consistency"],
+                  ["opr", "OPR"],
+                  ["defense", "Defense"],
+                  ["reliability", "Dead / Tipped penalty"],
+                  ["pitBonus", "Pit capabilities"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="block space-y-1 text-xs">
+                    <span className="flex justify-between">
+                      <span>{label}</span>
+                      <b>{weights[key].toFixed(1)}×</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={5}
+                      step={0.5}
+                      value={weights[key]}
+                      className="w-full accent-primary"
+                      onChange={(e) => updateWeight(key, Number(e.target.value))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+        </details>
+      </>}
 
       {view === "teams" && (
         <Card>
           <CardHeader>
-            <CardTitle>Team ranking</CardTitle>
+            <CardTitle>Teams <span className="text-sm font-normal text-muted-foreground">{filteredTeams.length} · {eventKey} · {SORT_LABELS[sortBy]} {sortAsc ? "↑" : "↓"}</span></CardTitle>
           </CardHeader>
           <CardContent>
             <div className="table-wrap">
@@ -1343,11 +1240,12 @@ export default function Analytics({
           <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
             <CardTitle>6-team matchup brief</CardTitle>
             <select
+              aria-label="Match"
               className="field max-w-xs"
               value={matchupObj?.id ?? ""}
               onChange={(e) => setMatchupId(e.target.value)}
             >
-              {session.schedule.map((item) => (
+              {activeSchedule.map((item) => (
                 <option key={item.id} value={item.id}>
                   {matchLabel(item)}
                 </option>
@@ -1420,68 +1318,13 @@ export default function Analytics({
         <>
           <Card>
             <CardHeader>
-              <CardTitle>
-                {chart === "bubble"
-                  ? "Fuel vs. climb consistency"
-                  : chart === "consistency"
-                    ? "Fuel vs. scoring consistency"
-                    : singleSelectedTeam
-                      ? `Team ${singleSelectedTeam.team} fuel over matches`
-                      : "Top 20 filtered teams by fuel"}
-              </CardTitle>
-              <div className="segmented" aria-label="Chart type">
-                <button aria-pressed={chart === "fuel"} onClick={() => setChart("fuel")}>
-                  {singleSelectedTeam ? "Fuel trend" : "Fuel by team"}
-                </button>
-                <button aria-pressed={chart === "consistency"} onClick={() => setChart("consistency")}>
-                  Consistency vs fuel
-                </button>
-                <button aria-pressed={chart === "bubble"} onClick={() => setChart("bubble")}>
-                  Fuel vs climb
-                </button>
-              </div>
+              <CardTitle>{singleSelectedTeam ? `Team ${singleSelectedTeam.team} fuel history` : "Fuel by team · top 20"}</CardTitle>
             </CardHeader>
             <CardContent>
-              {(chart === "consistency" ? consistencyChartTeams.length : chartTeams.length) ? (
+              {chartTeams.length ? (
                 <div className="chart-height">
                   <ResponsiveContainer width="100%" height="100%">
-                    {chart === "bubble" || chart === "consistency" ? (
-                      <ScatterChart margin={{ right: 20, bottom: 20 }}>
-                        <CartesianGrid stroke="#2a3544" />
-                        <XAxis type="number" dataKey="total" name="Average fuel" />
-                        <YAxis
-                          type="number"
-                          dataKey={chart === "consistency" ? "consistency" : "climbRate"}
-                          name={chart === "consistency" ? "Consistency" : "Climb success"}
-                          unit="%"
-                          domain={[0, 100]}
-                        />
-                        <ZAxis dataKey="matches" name="Matches" range={[60, 400]} />
-                        <Tooltip
-                          cursor={{ strokeDasharray: "3 3" }}
-                          content={({ active, payload }) => {
-                            const row = payload?.[0]?.payload;
-                            return active && row ? (
-                              <div className="chart-tooltip">
-                                <strong>Team {row.team}</strong>
-                                <p>
-                                  Average fuel: {number(row.total)}
-                                  {row.fuelStdDev !== null ? ` (±${row.fuelStdDev.toFixed(1)})` : ""}
-                                </p>
-                                {row.consistency !== null && <p>Consistency: {row.consistency}%</p>}
-                                <p>Climb success: {row.climbRate.toFixed(0)}%</p>
-                                <p>{row.matches} matches</p>
-                              </div>
-                            ) : null;
-                          }}
-                        />
-                        <Scatter
-                          name="Teams"
-                          data={chart === "consistency" ? consistencyChartTeams : chartTeams}
-                          fill={chart === "consistency" ? "#38bdf8" : "#fb7185"}
-                        />
-                      </ScatterChart>
-                    ) : singleSelectedTeam ? (
+                    {singleSelectedTeam ? (
                       <LineChart data={trend}>
                         <CartesianGrid stroke="#2a3544" vertical={false} />
                         <XAxis dataKey="observation" />
@@ -1506,43 +1349,26 @@ export default function Analytics({
                 </div>
               ) : (
                 <p className="empty">
-                  {chart === "consistency"
-                    ? "Need 2+ matches per team to plot scoring consistency."
-                    : "No objective reports match the current filters."}
+                  No objective reports match this search.
                 </p>
               )}
             </CardContent>
           </Card>
 
-          {!!singleTeamObjective.length && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Fuel distribution — Team {singleSelectedTeam?.team}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="chart-height">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={distribution}>
-                      <CartesianGrid stroke="#2a3544" vertical={false} />
-                      <XAxis dataKey="fuel" />
-                      <YAxis allowDecimals={false} />
-                      <Tooltip contentStyle={tooltip} />
-                      <Bar dataKey="reports" name="Reports" fill="#fb7185" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
-          )}
         </>
       )}
 
       {view === "reports" && (
         <Card>
-          <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+          <CardHeader className="report-list-header">
             <CardTitle>Individual reports ({reportList.length})</CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="report-filters">
+            <label>Scout
+              <Input placeholder="Any scout" value={scout} onChange={event => setScout(event.target.value)} />
+            </label>
+              <label>Type
               <select
+                aria-label="Report type"
                 className="field w-auto"
                 value={reportMode}
                 onChange={(e) => setReportMode(e.target.value as "all" | Mode)}
@@ -1552,7 +1378,10 @@ export default function Analytics({
                 <option value="subjective">Subjective</option>
                 <option value="pit">Pit</option>
               </select>
+              </label>
+              <label>Order
               <select
+                aria-label="Report order"
                 className="field w-auto"
                 value={reportSort}
                 onChange={(e) => setReportSort(e.target.value)}
@@ -1562,6 +1391,8 @@ export default function Analytics({
                 <option value="team">Team number</option>
                 <option value="fuel">Most fuel</option>
               </select>
+              </label>
+              <Button variant="outline" disabled={!reportList.length} onClick={() => download(`quickscout-${eventKey}-reports.csv`, reportCsv(reportList), "text/csv;charset=utf-8")}>Download reports (.csv)</Button>
               <Button variant="ghost" onClick={() => setJson(!json)}>
                 {json ? "Readable view" : "View JSON"}
               </Button>
@@ -1580,41 +1411,35 @@ export default function Analytics({
                 {reportList.map((report) => {
                   const canDelete = isLead || session.outbox.includes(report.id);
                   const pendingOnly = session.outbox.includes(report.id);
+                  const match = activeSchedule.find(item => item.id === report.matchId);
+                  const answers = Object.entries(report.values).filter(([, value]) => String(value ?? "").trim() !== "");
                   return (
-                    <details key={report.id} className="report">
+                    <details key={report.id} className="report report-entry">
                       <summary>
                         <b>Team {report.team}</b>
-                        <span>
-                          {" "}
-                          ({report.mode}, {formatPersonName(report.scoutName)})
-                        </span>
+                        <span> · {match ? matchLabel(match) : report.matchId ?? "Pit interview"}</span>
                         <small>
-                          {report.matchId ?? "Pit interview"} —{" "}
-                          {report.submittedAt ? new Date(report.submittedAt).toLocaleString() : "Unknown time"}
+                          <span className="capitalize">{report.mode}</span> · {formatPersonName(report.scoutName)} · {report.submittedAt
+                            ? new Date(report.submittedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+                            : "Unknown time"}
+                          {eventKey === "all" && ` · ${report.eventKey ?? "demo"}`}
+                          {pendingOnly && <span className="text-amber-300"> · Waiting to upload</span>}
                         </small>
                       </summary>
-                      <div className="flex flex-wrap gap-2 my-3">
-                        <span className="pill">{report.eventKey ?? "demo"}</span>
-                        <span className="pill">{pendingOnly ? "Pending upload" : "Synced"}</span>
-                        {overlaps.has(overlapKey(report)) && (
-                          <span className="pill text-amber-300">Overlapping coverage</span>
-                        )}
-                        <Button variant="ghost" size="sm" onClick={() => setDossierTeam(report.team)}>
-                          Open team card
-                        </Button>
-                      </div>
                       <dl className="report-values">
-                        {Object.entries(report.values)
-                          .filter(([, value]) => String(value ?? "").trim() !== "")
-                          .map(([key, value]) => (
+                        {answers.map(([key, value]) => (
                             <div key={key}>
                               <dt>{formatFieldLabel(key)}</dt>
                               <dd>{String(value)}</dd>
                             </div>
                           ))}
                       </dl>
+                      {!answers.length && <p className="report-empty">No answers recorded.</p>}
+                      {overlaps.has(overlapKey(report)) && <p className="report-context">Multiple reports cover this team and match.</p>}
+                      <div className="report-actions">
+                        <Button variant="link" size="sm" onClick={() => setDossierTeam(report.team)}>View team</Button>
                       {canDelete && (
-                        <div className="flex flex-wrap gap-2 mt-4">
+                        <>
                           {isLead && (
                             <Button
                               variant="outline"
@@ -1648,8 +1473,9 @@ export default function Analytics({
                                     ? "Discard pending report"
                                     : "Delete report"}
                           </Button>
-                        </div>
+                        </>
                       )}
+                      </div>
                     </details>
                   );
                 })}
