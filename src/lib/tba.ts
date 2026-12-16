@@ -34,7 +34,7 @@ export function normalizeMatches(matches: TbaMatch[]): Match[] {
       label:
         match.comp_level === "qm"
           ? `Qual ${match.match_number}`
-          : `${levels[match.comp_level] ?? match.comp_level} ${match.set_number} · ${match.match_number}`,
+          : `${levels[match.comp_level] ?? match.comp_level} ${match.set_number}-${match.match_number}`,
       teams: [...match.alliances.red.team_keys, ...match.alliances.blue.team_keys].map(teamNumber),
       redTeams: match.alliances.red.team_keys.map(teamNumber),
       blueTeams: match.alliances.blue.team_keys.map(teamNumber),

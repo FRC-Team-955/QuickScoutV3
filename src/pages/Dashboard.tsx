@@ -52,7 +52,6 @@ export default function Dashboard({
         <Metric
           label="Matches played"
           value={`${completed.length} / ${matches.length}`}
-          hint="Cached schedule"
           icon={<Trophy size={17} />}
         />
         <Metric
@@ -142,7 +141,7 @@ export default function Dashboard({
                 <p className="text-muted-foreground">
                   Next up: <strong className="text-foreground">{matchLabel(nextHome)}</strong>
                   {nextHome.time
-                    ? ` · ${new Date(nextHome.time * 1000).toLocaleTimeString([], {
+                    ? ` at ${new Date(nextHome.time * 1000).toLocaleTimeString([], {
                         hour: "numeric",
                         minute: "2-digit",
                       })}`
@@ -169,7 +168,7 @@ export default function Dashboard({
 
             <div className="border-t border-border pt-3 space-y-2 text-xs text-muted-foreground">
               <p>
-                Coverage gaps: <b className="text-foreground">{missingObjective.length}</b> teams with 0 match reports ·{" "}
+                Coverage gaps: <b className="text-foreground">{missingObjective.length}</b> teams with 0 match reports,{" "}
                 <b className="text-foreground">{missingPit.length}</b> missing pit
               </p>
               <Button variant="outline" size="sm" onClick={() => navigate("analytics")}>

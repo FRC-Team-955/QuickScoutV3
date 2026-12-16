@@ -108,7 +108,7 @@ export default function TeamDossierCard({
             </div>
             <div className="min-w-0">
               <CardTitle id="team-dossier-title" className="truncate">
-                Team {team.team} · {team.name}
+                Team {team.team} — {team.name}
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
                 {team.tbaRank !== null && <span>Rank #{team.tbaRank} ({team.tbaRecord})</span>}
@@ -161,7 +161,7 @@ export default function TeamDossierCard({
               <strong>{team.matches ? team.total.toFixed(1) : "—"}</strong>
               <p>
                 {team.matches
-                  ? `Auto ${team.auto.toFixed(1)} · Teleop ${team.teleop.toFixed(1)} · Last 3: ${team.last3Total.toFixed(1)}`
+                  ? `Auto ${team.auto.toFixed(1)}, Teleop ${team.teleop.toFixed(1)} (Last 3: ${team.last3Total.toFixed(1)})`
                   : "No objective reports"}
               </p>
             </div>
@@ -169,7 +169,7 @@ export default function TeamDossierCard({
               <div className="metric-label">Range</div>
               <strong>{team.matches ? `${team.totalMin.toFixed(0)}–${team.totalMax.toFixed(0)}` : "—"}</strong>
               <p>
-                {team.matches} match{team.matches === 1 ? "" : "es"} · {team.reports} report{team.reports === 1 ? "" : "s"}
+                {team.matches} match{team.matches === 1 ? "" : "es"}, {team.reports} report{team.reports === 1 ? "" : "s"}
               </p>
             </div>
             <div className="metric">
@@ -177,7 +177,7 @@ export default function TeamDossierCard({
               <strong>{team.matches ? `L${team.climb.toFixed(1)}` : "—"}</strong>
               <p>
                 {team.matches
-                  ? `${team.climbRate.toFixed(0)}% rate · Max L${team.maxClimb} · Auto ${team.autoClimbRate.toFixed(0)}%`
+                  ? `${team.climbRate.toFixed(0)}% rate, Max L${team.maxClimb}, Auto ${team.autoClimbRate.toFixed(0)}%`
                   : pit && team.pitClimb
                     ? `Pit: ${team.pitClimb}`
                     : "No data"}
@@ -188,7 +188,7 @@ export default function TeamDossierCard({
               <strong>{team.matches ? `${team.deadRate.toFixed(0)}% dead` : "—"}</strong>
               <p>
                 {team.matches
-                  ? `Tipped ${team.tippedRate.toFixed(0)}% · Def ${team.defense.toFixed(1)}/4 · SOTM ${team.sotmRate.toFixed(0)}%`
+                  ? `Tipped ${team.tippedRate.toFixed(0)}%, Def ${team.defense.toFixed(1)}/4, SOTM ${team.sotmRate.toFixed(0)}%`
                   : "No match data"}
               </p>
             </div>
@@ -293,7 +293,7 @@ export default function TeamDossierCard({
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="pill">
-                            Auto {Number(report.values.autoFuel ?? 0)} · Teleop {Number(report.values.teleopFuel ?? 0)}
+                            Auto {Number(report.values.autoFuel ?? 0)}, Teleop {Number(report.values.teleopFuel ?? 0)}
                           </span>
                           <span className="pill">Climb: {String(report.values.climb || "None")}</span>
                           {String(report.values.defense || "None") !== "None" && (
@@ -338,7 +338,7 @@ export default function TeamDossierCard({
                     <div key={report.id} className="report space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                         <strong>
-                          {match ? matchLabel(match) : report.matchId ?? "Match"} · {report.scoutName}
+                          {match ? matchLabel(match) : report.matchId ?? "Match"} ({report.scoutName})
                         </strong>
                         {isLead && onEditReport && (
                           <Button variant="ghost" size="sm" onClick={() => onEditReport(report)}>

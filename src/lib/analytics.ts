@@ -51,7 +51,7 @@ export const FIELD_LABELS: Record<string, string> = Object.fromEntries(
 
 export function formatFieldLabel(key: string): string {
   const auto = key.match(/^(?:auto_(\d+)_|auto(\d+)\.)(.+)$/);
-  if (auto) return `Auto ${auto[1] ?? auto[2]} · ${FIELD_LABELS[auto[3]] ?? auto[3]}`;
+  if (auto) return `Auto ${auto[1] ?? auto[2]}: ${FIELD_LABELS[auto[3]] ?? auto[3]}`;
   return FIELD_LABELS[key] ?? FIELD_LABELS[key.split(".").at(-1)!] ?? key.replace(/[._]/g, " ");
 }
 

@@ -56,13 +56,7 @@ export default function OPR({
   return (
     <div className="space-y-5">
       <div className="page-heading">
-        <div>
-          <h2>Offensive power rating</h2>
-          <p>
-            Estimated contribution to alliance score.{" "}
-            {isLead && network ? "Absence marks sync to all scouts." : "Connect as lead to sync absence marks."}
-          </p>
-        </div>
+        <h2>Offensive power rating</h2>
       </div>
       <div className="filter-bar">
         <label>
@@ -141,13 +135,10 @@ export default function OPR({
           <CardTitle>Who actually played?</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            Mark absent or surrogate robots to exclude them from local OPR.
-          </p>
           {matches.filter(played).map((match) => (
             <details className="report" key={match.id}>
               <summary>
-                {matchLabel(match)} · {match.redScore} – {match.blueScore}
+                {matchLabel(match)}: {match.redScore}–{match.blueScore}
               </summary>
               <div className="flex flex-wrap gap-4 mt-3">
                 {match.teams.map((team) => (

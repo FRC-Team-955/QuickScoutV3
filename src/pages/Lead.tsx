@@ -231,12 +231,9 @@ export default function Lead({
   return (
     <div className="space-y-5">
       <div className="page-heading">
-        <div>
-          <h2>Lead desk</h2>
-          <p>Event setup, shared queue, coverage, and data transfer.</p>
-        </div>
+        <h2>Lead desk</h2>
         <span className="pill">
-          {session.offline ? "Lead · offline collection" : network ? "Lead · online" : "Lead · no network"}
+          {session.offline ? "Offline" : network ? "Online" : "No network"}
         </span>
       </div>
       <OfflinePlanCard session={session} />
@@ -278,10 +275,6 @@ export default function Lead({
                 Publish schedule
               </Button>
             </div>
-            <p className="text-sm text-muted-foreground">
-              Matches, teams, results, stream information, and official OPR are cached on this device and
-              published to online scouts when connected.
-            </p>
             {source.error && (
               <p className="text-amber-300" role="alert">
                 {source.error}
@@ -427,10 +420,8 @@ export default function Lead({
                       <span key={`${index}-${team}`} className={index < 3 ? "red-team" : "blue-team"}>
                         {team}
                         <small>
-                          {entries.some((report) => report.mode === "objective") ? <Check size={12} /> : "–"}{" "}
-                          O ·{" "}
-                          {entries.some((report) => report.mode === "subjective") ? <Check size={12} /> : "–"}{" "}
-                          S
+                          {entries.some((report) => report.mode === "objective") ? <Check size={12} /> : "–"} O /{" "}
+                          {entries.some((report) => report.mode === "subjective") ? <Check size={12} /> : "–"} S
                         </small>
                       </span>
                     );
@@ -504,10 +495,6 @@ export default function Lead({
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Accepts QR report codes, V3 JSON backups, and V2 Firebase JSON exports. V2 records without an
-            event key use the currently selected event.
-          </p>
           <div className="flex flex-wrap items-center gap-3">
             {onOpenScan && (
               <Button variant="outline" disabled={saving} onClick={onOpenScan}>
@@ -568,7 +555,7 @@ export default function Lead({
           {session.activeMatch && (
             <div className="space-y-2">
               <p className="text-xs uppercase tracking-wider text-emerald-300">
-                Active match · {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+                Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
               </p>
               <ul className="space-y-2">
                 {activeAssignments.map(([uid, info]) => (
@@ -580,11 +567,10 @@ export default function Lead({
                       </small>
                     </div>
                     <span className="text-sm">
-                      Team <b>{info.team}</b> ·{" "}
+                      Team <b>{info.team}</b>{" "}
                       <span className={info.mode === "subjective" ? "text-amber-300" : "text-sky-300"}>
-                        {info.mode === "subjective" ? "Subjective" : "Objective"}
-                      </span>{" "}
-
+                        ({info.mode === "subjective" ? "Subjective" : "Objective"})
+                      </span>
                     </span>
                   </li>
                 ))}
@@ -592,12 +578,12 @@ export default function Lead({
             </div>
           )}
           <div className="report flex flex-wrap justify-between gap-3">
-            <strong>{session.name || "Unnamed scout"} · this device</strong>
+            <strong>{session.name || "This device"}</strong>
             <span>
-              {session.draft ? `Scouting ${session.draft.team}` : "Available"} · {session.outbox.length}{" "}
-              pending ·{" "}
+              {session.draft ? `Scouting ${session.draft.team}` : "Available"}, {session.outbox.length}{" "}
+              pending,{" "}
               {session.lastSync
-                ? `last synced ${new Date(session.lastSync).toLocaleTimeString()}`
+                ? `synced ${new Date(session.lastSync).toLocaleTimeString()}`
                 : "never synced"}
             </span>
           </div>
@@ -636,7 +622,7 @@ export default function Lead({
                         <span className="pill">Subj OK</span>
                       )}
                       <span className="text-sm">
-                        {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey} · Team{" "}
+                        {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}, Team{" "}
                         <b>{queuedTeam}</b>
                       </span>
                       {online && (

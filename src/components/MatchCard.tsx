@@ -41,7 +41,7 @@ export default function MatchCard({ match, homeTeam }: { match: Match; homeTeam:
               minute: "2-digit",
             })
           : "Time unavailable"}
-        {active ? ` · Team ${homeTeam}` : ""}
+        {active ? `, Team ${homeTeam}` : ""}
       </p>
     </article>
   );

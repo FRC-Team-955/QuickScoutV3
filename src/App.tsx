@@ -643,7 +643,7 @@ useEffect(() => {
         <header className="app-header">
           <div>
             <p className="eyebrow">
-              Team {session.homeTeam} · {session.eventKey}
+              Team {session.homeTeam} ({session.eventKey})
             </p>
             <h1>{event?.name ?? "Demo event"}</h1>
           </div>
@@ -703,8 +703,8 @@ useEffect(() => {
             <span>
               {event?.updatedAt
                 ? `TBA cache updated ${new Date(event.updatedAt).toLocaleString()}`
-                : "Demo schedule · load a real event in Lead desk"}
-              {event?.warnings.map((warning) => ` · ${warning}`)}
+                : "Demo schedule"}
+              {event?.warnings.map((warning) => `, ${warning}`)}
             </span>
             <Button
               variant="ghost"
@@ -804,8 +804,8 @@ useEffect(() => {
             <div>
               <strong>Local reports</strong>
               <p>
-                {saving ? "Saving changes…" : "Local storage ready"} ·{" "}
                 {session.reports.length} reports on this device
+                {saving ? " (saving…)" : ""}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

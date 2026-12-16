@@ -80,10 +80,7 @@ export default function PitDisplay({
   return (
     <div className="space-y-5">
       <div className="pit-display-header">
-        <div>
-          <p className="eyebrow">Pit monitor · Team {session.homeTeam}</p>
-          <h2>{new Date(now).toLocaleTimeString()}</h2>
-        </div>
+        <h2>Team {session.homeTeam} — {new Date(now).toLocaleTimeString()}</h2>
         <span className="pill">{session.eventKey}</span>
       </div>
       <div className="pit-display-grid">
@@ -116,7 +113,6 @@ export default function PitDisplay({
                       ? "Event stream ready"
                       : "No webcast in cache"}
                 </h3>
-                <p>Scouting stays usable without loading video.</p>
               </div>
             )}
             {!!session.events[session.eventKey]?.webcasts.length && (
@@ -132,7 +128,7 @@ export default function PitDisplay({
                 >
                   {session.events[session.eventKey].webcasts.map((webcast, index) => (
                     <option key={index} value={index}>
-                      {webcast.type} · {webcast.channel}
+                      {webcast.type}: {webcast.channel}
                     </option>
                   ))}
                 </select>
@@ -197,12 +193,12 @@ export default function PitDisplay({
               </p>
               <h3>
                 {queue
-                  ? `${queue.label} · ${queue.status ?? "Upcoming"}`
+                  ? `${queue.label} (${queue.status ?? "Upcoming"})`
                   : `No upcoming queue entry for Team ${session.homeTeam}`}
               </h3>
               {queue?.times?.estimatedQueueTime && (
                 <p>
-                  {formatCountdown(queue.times.estimatedQueueTime, now)} ·{" "}
+                  {formatCountdown(queue.times.estimatedQueueTime, now)},{" "}
                   {queue.redTeams?.some(
                     (team) => String(team).replace(/^frc/, "") === String(session.homeTeam),
                   )
@@ -212,7 +208,7 @@ export default function PitDisplay({
                 </p>
               )}
               <small>
-                Cached snapshot ·{" "}
+                Cached{" "}
                 {cached.dataAsOfTime
                   ? new Date(
                       cached.dataAsOfTime < 10000000000 ? cached.dataAsOfTime * 1000 : cached.dataAsOfTime,
@@ -222,7 +218,7 @@ export default function PitDisplay({
               </small>
             </div>
           ) : (
-            <p className="empty">Refresh Nexus to load queue status. No background requests run.</p>
+            <p className="empty">No Nexus data loaded.</p>
           )}
         </CardContent>
       </Card>

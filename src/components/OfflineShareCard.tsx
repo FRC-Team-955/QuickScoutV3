@@ -159,11 +159,11 @@ export default function OfflineShareCard({
 
                 <div className="min-w-0 flex-1 text-center">
                   <strong className="block text-base truncate">
-                    Team {current.team} · {matchText}
+                    Team {current.team} — {matchText}
                   </strong>
                   <p className="text-xs text-muted-foreground truncate mt-0.5">
-                    {current.mode} · {current.scoutName}
-                    {includeSynced ? ` · ${isPending ? "unsynced" : "synced"}` : ""}
+                    {current.mode} by {current.scoutName}
+                    {includeSynced ? ` (${isPending ? "unsynced" : "synced"})` : ""}
                   </p>
                 </div>
 

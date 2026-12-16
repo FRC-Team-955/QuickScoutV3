@@ -493,14 +493,7 @@ export default function Analytics({
   return (
     <div className="space-y-5">
       <div className="page-heading">
-        <div>
-          <h2>Scouting analytics</h2>
-          <p>
-            {filteredTeams.length} teams shown · {scopedReports.length} reports
-            {isLead && Object.values(teamFlags).filter((f) => f === "out").length > 0 &&
-              ` · ${Object.values(teamFlags).filter((f) => f === "out").length} ruled out`}
-          </p>
-        </div>
+        <h2>Scouting analytics</h2>
         <Button
           variant="outline"
           disabled={view === "reports" ? !reportList.length : !filteredTeams.length}
@@ -841,28 +834,19 @@ export default function Analytics({
         <Metric
           label="Teams matching"
           value={`${filteredTeams.length} / ${allTeamStats.length}`}
-          hint={`${allTeamStats.filter((t) => t.matches === 0).length} with 0 obj matches`}
         />
         <Metric
           label="Average fuel"
           value={number(average("total"))}
-          hint="Filtered teams with matches"
         />
         <Metric label="Climb success" value={`${average("climbRate").toFixed(0)}%`} />
-        <Metric label="Defense rating" value={number(average("defense"))} hint="0–4 scale" />
+        <Metric label="Defense rating" value={number(average("defense"))} />
       </div>
-
-      {!!overlaps.size && (
-        <div className="notice">
-          {overlaps.size} team/match pairs have multiple observers. Averages blend observers first per match.
-        </div>
-      )}
 
       {view === "teams" && (
         <Card>
-          <CardHeader className="flex-row items-center justify-between gap-3">
+          <CardHeader>
             <CardTitle>Team ranking</CardTitle>
-            <span className="text-xs text-muted-foreground">Tap any team for full data card</span>
           </CardHeader>
           <CardContent>
             <div className="table-wrap">
@@ -970,7 +954,7 @@ export default function Analytics({
                         </td>
                         <td>
                           {row.matches
-                            ? `L${row.climb.toFixed(1)} · ${row.climbRate.toFixed(0)}%`
+                            ? `L${row.climb.toFixed(1)} (${row.climbRate.toFixed(0)}%)`
                             : row.pitClimb || "—"}
                         </td>
                         <td>{row.matches ? number(row.defense) : "—"}</td>
@@ -1032,11 +1016,11 @@ export default function Analytics({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <strong>
                               Team {teamNum}
-                              {info?.name && info.name !== `Team ${teamNum}` ? ` · ${info.name}` : ""}
+                              {info?.name && info.name !== `Team ${teamNum}` ? ` — ${info.name}` : ""}
                               {teamNum === session.homeTeam ? " (Us)" : ""}
                             </strong>
                             <span className="text-xs text-muted-foreground">
-                              {info?.tbaRank !== null && info?.tbaRank !== undefined ? `#${info.tbaRank} · ` : ""}
+                              {info?.tbaRank !== null && info?.tbaRank !== undefined ? `#${info.tbaRank}, ` : ""}
                               OPR {info?.localOpr?.toFixed(1) ?? info?.tbaOpr?.toFixed(1) ?? "—"}
                             </span>
                           </div>
@@ -1146,7 +1130,7 @@ export default function Analytics({
           {!!singleTeamObjective.length && (
             <Card>
               <CardHeader>
-                <CardTitle>Fuel distribution · Team {singleSelectedTeam?.team}</CardTitle>
+                <CardTitle>Fuel distribution — Team {singleSelectedTeam?.team}</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="chart-height">
@@ -1215,10 +1199,10 @@ export default function Analytics({
                         <b>Team {report.team}</b>
                         <span>
                           {" "}
-                          · {report.mode} · {report.scoutName}
+                          ({report.mode}, {report.scoutName})
                         </span>
                         <small>
-                          {report.matchId ?? "Pit interview"} ·{" "}
+                          {report.matchId ?? "Pit interview"} —{" "}
                           {report.submittedAt ? new Date(report.submittedAt).toLocaleString() : "Unknown time"}
                         </small>
                       </summary>

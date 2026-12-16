@@ -305,8 +305,7 @@ export default function Scouting({
         <div className="scout-banner">
           <div>
             <p className="eyebrow">
-              {isEditing ? `Editing ${editingReport.scoutName}'s report · ` : ""}
-              {draft.mode} ·{" "}
+              {isEditing ? `Editing ${editingReport.scoutName} (${draft.mode}), ` : `${draft.mode}, `}
               {draft.matchId
                 ? matchLabel(
                     session.schedule.find(
@@ -556,22 +555,13 @@ export default function Scouting({
         </div>
       )}
       <div className="page-heading">
-        <div>
-          <h2>{pit ? "Pit scouting" : "Match scouting"}</h2>
-          <p>
-            {pit
-              ? "Record capabilities and autos before the match."
-              : onlineQueueMode
-                ? "Join the live queue; lead starts the match and assigns your robot automatically."
-                : "Choose a match and scouting mode."}
-          </p>
-        </div>
+        <h2>{pit ? "Pit scouting" : "Match scouting"}</h2>
         <span className="pill">
           {session.offline
-            ? "Offline collection"
+            ? "Offline"
             : network
-              ? "Online · live queue"
-              : "No network · local mode"}
+              ? "Online"
+              : "No network"}
         </span>
       </div>
       <Card>
@@ -605,9 +595,7 @@ export default function Scouting({
                         void change((current) => ({ ...current, preferredMode: item }));
                       }}
                     >
-                      {item === "objective"
-                        ? "Objective · counts"
-                        : "Subjective · observations"}
+                      {item === "objective" ? "Objective" : "Subjective"}
                     </button>
                   ))}
                 </div>
@@ -622,15 +610,8 @@ export default function Scouting({
                       disabled={saving || queueBusy}
                       onChange={(event) => void handleToggleSubjective(event.target.checked)}
                     />
-                    <span className="space-y-1">
-                      <strong className="block text-sm text-foreground">
-                        Willing to do subjective scouting
-                      </strong>
-                      <small className="block text-xs text-muted-foreground">
-                        Slots 1–6 in a match always scout Objective. If you opt in and are in slot 7+,
-                        you can be pulled into the current match for Subjective instead of waiting for
-                        the next match.
-                      </small>
+                    <span className="text-sm text-foreground">
+                      Willing to do subjective scouting
                     </span>
                   </label>
                   <div className="assignment">
@@ -643,8 +624,8 @@ export default function Scouting({
                             : session.activeMatch
                               ? `${activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId} in progress`
                               : nextQueueMatch
-                                ? `Next match · ${matchLabel(nextQueueMatch)}`
-                                : "Queue status"}
+                                ? `Next: ${matchLabel(nextQueueMatch)}`
+                                : "Queue"}
                       </span>
                       {(myQueueEntry || previewEntry) && (
                         <span
@@ -662,9 +643,9 @@ export default function Scouting({
                     </div>
                     <strong>
                       {myQueueEntry
-                        ? `Team ${myQueueEntry[3]} · ${myQueueMode === "subjective" ? "Subjective" : "Objective"}`
+                        ? `Team ${myQueueEntry[3]}`
                         : previewEntry
-                          ? `Team ${previewEntry[3]} · ${previewEntry[4] === "subjective" ? "Subjective" : "Objective"}`
+                          ? `Team ${previewEntry[3]}`
                           : nextQueueMatch
                             ? `${nextMatchCount} slotted`
                             : "Waiting for schedule"}
@@ -701,11 +682,7 @@ export default function Scouting({
                               previewSlotIndex >= 0
                                 ? ` (${previewSlotIndex < 3 ? `Red ${previewSlotIndex + 1}` : `Blue ${previewSlotIndex - 2}`})`
                                 : ""
-                            } · ${
-                              previewEntry[4] === "subjective"
-                                ? "pulled into Subjective because Objective slots 1–6 are filled."
-                                : "Objective coverage."
-                            }`
+                            } (${previewEntry[4] === "subjective" ? "Subjective" : "Objective"}).`
                           : "Join the queue to claim the next open slot across upcoming matches."}
                     </p>
                   </div>
@@ -751,15 +728,13 @@ export default function Scouting({
                     </div>
                     <p>
                       {match?.time
-                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · `
+                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} — `
                         : ""}
                       {offlinePlan
                         ? plannedStation
-                          ? `Saved plan ${offlinePlan.id.slice(0, 8)} · ${stationLabel(plannedStation.station)} · ${plannedStation.mode}${plannedStation.backup ? " · backup coverage" : ""}. `
-                          : "Connect once to receive your fallback station automatically, or use manual fallback. "
-                        : "No published station plan. Your fallback station is stable, but may overlap another scout. "}
-                      Confirm the match on the field; schedule times are only a suggestion.
-                      {session.offline ? " Background push/pull still runs on spotty connections." : ""}
+                          ? `${stationLabel(plannedStation.station)} (${plannedStation.mode}${plannedStation.backup ? ", backup" : ""})`
+                          : "Connect once for auto-assigned station."
+                        : "Local fallback station."}
                     </p>
                   </div>
                   <details className="text-sm text-muted-foreground">
@@ -843,9 +818,6 @@ export default function Scouting({
               </div>
               {manualOpen && (
                 <div className="report space-y-4">
-                  <p className="text-sm text-muted-foreground">
-                    Select a match and team manually to start scouting without waiting for the queue.
-                  </p>
                   <div className="form-grid">
                     <label className="block space-y-2">
                       Mode
@@ -854,8 +826,8 @@ export default function Scouting({
                         value={mode}
                         onChange={(event) => setMode(event.target.value as QueueMode)}
                       >
-                        <option value="objective">Objective · counts</option>
-                        <option value="subjective">Subjective · observations</option>
+                        <option value="objective">Objective</option>
+                        <option value="subjective">Subjective</option>
                       </select>
                     </label>
                     <label className="block space-y-2">
@@ -925,7 +897,7 @@ export default function Scouting({
               }
               onClick={() => ready()}
             >
-              {pit ? "Start pit scouting" : "Ready · claim team"}
+              {pit ? "Start pit scouting" : "Ready"}
               <ArrowRight />
             </Button>
           )}
@@ -971,7 +943,7 @@ export default function Scouting({
             <Card>
               <CardHeader className="flex-row items-center justify-between gap-3">
                 <CardTitle>
-                  Active match · {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+                  Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
                 </CardTitle>
                 <span className="pill border-emerald-500/40 text-emerald-300">
                   {activeAssignments.length} scouting
@@ -1082,9 +1054,8 @@ export default function Scouting({
                               <span>
                                 {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}
                               </span>
-                              <span>·</span>
                               <span className="font-mono" title={uid}>
-                                {uid.slice(0, 8)}
+                                ({uid.slice(0, 8)})
                               </span>
                             </div>
                           </div>

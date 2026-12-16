@@ -129,7 +129,7 @@ export default function ReportForm({
         <section className="form-section space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h3>
-              {t("Autos")} · {autoCount}
+              {t("Autos")} ({autoCount})
             </h3>
             <Button
               variant="outline"

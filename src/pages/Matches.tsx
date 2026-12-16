@@ -19,10 +19,7 @@ export default function Matches({ session }: { session: Session }) {
   return (
     <div className="space-y-5">
       <div className="page-heading">
-        <div>
-          <h2>Match schedule</h2>
-          <p>Alliances, results, and your team's matches.</p>
-        </div>
+        <h2>Match schedule</h2>
         <span className="pill">{matches.length} matches</span>
       </div>
       <div className="filter-bar">

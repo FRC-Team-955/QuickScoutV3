@@ -88,9 +88,9 @@ export default function OfflineScanCard({
           ? schedule.find((item) => item.id === first.matchId)
           : undefined;
         const label = first
-          ? `Team ${first.team} · ${
+          ? `Team ${first.team} (${
               first.matchId ? (matched ? matchLabel(matched) : first.matchId) : "Pit"
-            }`
+            })`
           : `${imported.length} report(s)`;
 
         if (outcome.added > 0) {
@@ -224,10 +224,6 @@ export default function OfflineScanCard({
           </div>
         </CardHeader>
         <CardContent className="overflow-y-auto space-y-4 pt-4">
-          <p className="text-xs text-muted-foreground">
-            Point the camera at a scout's QR code to add it locally. Repeated scans are skipped automatically.
-          </p>
-
           <div className="relative overflow-hidden rounded border border-border bg-black min-h-[260px] sm:min-h-[340px] flex items-center justify-center">
             <div id="quickscout-qr-reader" className="w-full" />
             {cameraState === "starting" && (
