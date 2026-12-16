@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -14,7 +14,20 @@ import {
   YAxis,
   ZAxis,
 } from "recharts";
-import { ArrowDownUp, Ban, Pencil, Plus, SlidersHorizontal, Star, Trash2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowDownUp,
+  ArrowUp,
+  Ban,
+  CheckCircle2,
+  Columns3,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +35,7 @@ import Metric from "@/components/Metric";
 import TeamDossierCard from "@/components/TeamDossierCard";
 import {
   ALL_SCOUT_FIELDS,
+  compareTeams,
   eventReports,
   formatFieldLabel,
   matchesFieldRule,
@@ -32,60 +46,72 @@ import {
   summarizeTeams,
   type FieldFilterRule,
   type RankWeights,
-  type TeamSummary,
+  type SortField,
 } from "@/lib/analytics";
 import { deleteReportFromServer } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
 import { download, reportCsv, teamSummaryCsv } from "@/lib/transfer";
-import { formatPersonName, type Mode, type Report, type Session } from "@/lib/model";
+import {
+  formatPersonName,
+  type AnalyticsWorkspace,
+  type EventPicklist,
+  type Mode,
+  type Report,
+  type Session,
+} from "@/lib/model";
 import type { ChangeSession } from "@/lib/use-session";
 
 const tooltip = { background: "#17212d", border: "1px solid #334155", borderRadius: 12, color: "#f1f5f9" };
 const number = (value: number) => value.toFixed(1);
 
 type ViewTab = "teams" | "matchup" | "charts" | "reports";
-type SortField =
-  | "score"
-  | "team"
+type OptionalCol =
+  | "customRating"
   | "tbaRank"
-  | "localOpr"
-  | "tbaOpr"
-  | "total"
+  | "opr"
   | "auto"
   | "teleop"
-  | "last3Total"
-  | "totalMax"
-  | "climb"
-  | "climbRate"
-  | "autoClimbRate"
+  | "climbLevel"
+  | "consistency"
+  | "stdDev"
   | "defense"
-  | "sotmRate"
-  | "deadRate"
-  | "tippedRate"
-  | "matches"
-  | "pitHopper"
-  | "pitBps"
-  | "pitAutoCount"
-  | "subjective";
+  | "tags";
+
+const OPTIONAL_COLUMNS: { key: OptionalCol; label: string; sort?: SortField }[] = [
+  { key: "customRating", label: "Custom rating", sort: "score" },
+  { key: "tbaRank", label: "TBA Rank", sort: "tbaRank" },
+  { key: "opr", label: "OPR", sort: "opr" },
+  { key: "auto", label: "Auto", sort: "auto" },
+  { key: "teleop", label: "Teleop", sort: "teleop" },
+  { key: "climbLevel", label: "Climb lvl", sort: "climb" },
+  { key: "consistency", label: "Consistency", sort: "consistency" },
+  { key: "stdDev", label: "Std dev (±σ)", sort: "fuelStdDev" },
+  { key: "defense", label: "Defense", sort: "defense" },
+  { key: "tags", label: "Tags" },
+];
 
 const SORT_LABELS: Record<SortField, string> = {
-  score: "Weighted priority score",
   total: "Average fuel",
-  auto: "Auto fuel",
-  teleop: "Teleop fuel",
   last3Total: "Last 3 matches fuel",
-  totalMax: "Peak match fuel",
-  localOpr: "Local OPR",
-  tbaOpr: "TBA OPR",
-  tbaRank: "TBA rank",
+  consistency: "Consistency %",
+  fuelStdDev: "Fuel std dev (±σ)",
+  climbRate: "Climb %",
   climb: "Avg climb level",
-  climbRate: "Climb success %",
-  autoClimbRate: "Auto climb %",
-  defense: "Defense rating",
-  sotmRate: "Shoot on move %",
   deadRate: "Dead %",
   tippedRate: "Tipped %",
   matches: "Matches scouted",
+  opr: "OPR (Local or TBA)",
+  localOpr: "Local OPR",
+  tbaOpr: "TBA OPR",
+  tbaRank: "TBA rank",
+  auto: "Auto fuel",
+  teleop: "Teleop fuel",
+  totalMax: "Peak match fuel",
+  autoClimbRate: "Auto climb %",
+  defense: "Defense rating",
+  sotmRate: "Shoot on move %",
+  score: "Custom rating",
+  pickOrder: "Shortlist order",
   pitHopper: "Pit hopper size",
   pitBps: "Pit BPS",
   pitAutoCount: "Pit auto count",
@@ -93,24 +119,7 @@ const SORT_LABELS: Record<SortField, string> = {
   team: "Team number",
 };
 
-function sortMetricValue(row: TeamSummary, field: SortField, weights: RankWeights): number {
-  switch (field) {
-    case "score":
-      return scoreTeam(row, weights);
-    case "tbaRank":
-      return row.tbaRank ?? 9999;
-    case "localOpr":
-      return row.localOpr ?? -999;
-    case "tbaOpr":
-      return row.tbaOpr ?? -999;
-    case "pitHopper":
-      return row.pitHopper ?? -1;
-    case "pitBps":
-      return row.pitBps ?? -1;
-    default:
-      return row[field];
-  }
-}
+const EMPTY_PICKLIST: EventPicklist = { starred: [], out: [], picked: [] };
 
 export default function Analytics({
   session,
@@ -129,14 +138,53 @@ export default function Analytics({
   network?: boolean;
   onServerContact?: () => void;
 }) {
+  const savedWs = session.analyticsWorkspace;
   const parsedInitial = Number(initialTeam);
-  const [view, setView] = useState<ViewTab>("teams");
-  const [reportMode, setReportMode] = useState<"all" | Mode>("all");
-  const [chart, setChart] = useState<"fuel" | "bubble">("fuel");
-  const [search, setSearch] = useState("");
-  const [scout, setScout] = useState("");
-  const [eventKey, setEventKey] = useState(session.eventKey);
-  const [reportSort, setReportSort] = useState("newest");
+
+  const defaultMatchupId = useMemo(() => {
+    const nextHome = session.schedule.find((m) => m.teams.includes(session.homeTeam) && !played(m));
+    const nextAny = session.schedule.find((m) => !played(m));
+    return nextHome?.id ?? nextAny?.id ?? session.schedule[0]?.id ?? "";
+  }, [session.schedule, session.homeTeam]);
+
+  const [view, setView] = useState<ViewTab>(savedWs?.view ?? "teams");
+  const [reportMode, setReportMode] = useState<"all" | Mode>(savedWs?.reportMode ?? "all");
+  const [chart, setChart] = useState<"fuel" | "consistency" | "bubble">(savedWs?.chart ?? "fuel");
+  const [search, setSearch] = useState(savedWs?.search ?? "");
+  const [scout, setScout] = useState(savedWs?.scout ?? "");
+  const [eventKey, setEventKey] = useState(savedWs?.eventKey ?? session.eventKey);
+  const [reportSort, setReportSort] = useState(savedWs?.reportSort ?? "newest");
+  const [sortBy, setSortBy] = useState<SortField>((savedWs?.sortBy as SortField) ?? "total");
+  const [sortAsc, setSortAsc] = useState(savedWs?.sortAsc ?? false);
+  const [customRating, setCustomRating] = useState(savedWs?.customRating ?? false);
+  const [preset, setPreset] = useState(savedWs?.preset ?? "balanced");
+  const [weights, setWeights] = useState<RankWeights>(() => ({
+    ...RANK_PRESETS.balanced.weights,
+    ...savedWs?.weights,
+  }));
+  const [extraColumns, setExtraColumns] = useState<OptionalCol[]>(
+    (savedWs?.extraColumns as OptionalCol[]) ?? [],
+  );
+  const [showRuledOut, setShowRuledOut] = useState(savedWs?.showRuledOut ?? false);
+  const [hidePicked, setHidePicked] = useState(savedWs?.hidePicked ?? true);
+  const [onlyStarred, setOnlyStarred] = useState(savedWs?.onlyStarred ?? false);
+  const [minMatches, setMinMatches] = useState(savedWs?.minMatches ?? 0);
+  const [maxDeadRate, setMaxDeadRate] = useState<number | "">(savedWs?.maxDeadRate ?? "");
+  const [minClimb, setMinClimb] = useState(savedWs?.minClimb ?? 0);
+  const [minConsistency, setMinConsistency] = useState(savedWs?.minConsistency ?? 0);
+  const [pitFilters, setPitFilters] = useState(
+    savedWs?.pitFilters ?? {
+      trench: false,
+      bump: false,
+      sotm: false,
+      pass: false,
+      hasPit: false,
+      hasSubj: false,
+    },
+  );
+  const [fieldRules, setFieldRules] = useState<FieldFilterRule[]>(savedWs?.fieldRules ?? []);
+  const [matchupId, setMatchupId] = useState(savedWs?.matchupId || defaultMatchupId);
+
   const [json, setJson] = useState(false);
   const [remove, setRemove] = useState("");
   const [deletingId, setDeletingId] = useState("");
@@ -144,58 +192,175 @@ export default function Analytics({
   const [dossierTeam, setDossierTeam] = useState<number | null>(
     Number.isInteger(parsedInitial) && parsedInitial > 0 ? parsedInitial : null,
   );
-
-  // Powerful search, ranking weights, filters, and picklist toggles
   const [weightsOpen, setWeightsOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [preset, setPreset] = useState<string>("balanced");
-  const [weights, setWeights] = useState<RankWeights>(RANK_PRESETS.balanced.weights);
-  const [sortBy, setSortBy] = useState<SortField>("score");
-  const [sortAsc, setSortAsc] = useState(false);
-  const [showRuledOut, setShowRuledOut] = useState(false);
-  const [onlyStarred, setOnlyStarred] = useState(false);
-  const [minMatches, setMinMatches] = useState(0);
-  const [maxDeadRate, setMaxDeadRate] = useState<number | "">("");
-  const [minClimb, setMinClimb] = useState(0);
-  const [pitFilters, setPitFilters] = useState({
-    trench: false,
-    bump: false,
-    sotm: false,
-    pass: false,
-    hasPit: false,
-    hasSubj: false,
-  });
-  const [fieldRules, setFieldRules] = useState<FieldFilterRule[]>([]);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [draftRule, setDraftRule] = useState<FieldFilterRule>({
     fieldKey: "notes",
     op: "contains",
     value: "",
   });
 
-  const defaultMatchupId = useMemo(() => {
-    const nextHome = session.schedule.find((m) => m.teams.includes(session.homeTeam) && !played(m));
-    const nextAny = session.schedule.find((m) => !played(m));
-    return nextHome?.id ?? nextAny?.id ?? session.schedule[0]?.id ?? "";
-  }, [session.schedule, session.homeTeam]);
-  const [matchupId, setMatchupId] = useState(defaultMatchupId);
+  const currentWorkspace: AnalyticsWorkspace = useMemo(
+    () => ({
+      view,
+      reportMode,
+      chart,
+      search,
+      scout,
+      eventKey,
+      reportSort,
+      sortBy,
+      sortAsc,
+      customRating,
+      preset,
+      weights,
+      extraColumns,
+      showRuledOut,
+      hidePicked,
+      onlyStarred,
+      minMatches,
+      maxDeadRate,
+      minClimb,
+      minConsistency,
+      pitFilters,
+      fieldRules,
+      matchupId,
+    }),
+    [
+      view,
+      reportMode,
+      chart,
+      search,
+      scout,
+      eventKey,
+      reportSort,
+      sortBy,
+      sortAsc,
+      customRating,
+      preset,
+      weights,
+      extraColumns,
+      showRuledOut,
+      hidePicked,
+      onlyStarred,
+      minMatches,
+      maxDeadRate,
+      minClimb,
+      minConsistency,
+      pitFilters,
+      fieldRules,
+      matchupId,
+    ],
+  );
+
+  // Persist workspace to IndexedDB (debounced on edits + flushed on unmount).
+  const workspaceRef = useRef(currentWorkspace);
+  workspaceRef.current = currentWorkspace;
+  const serializedWs = JSON.stringify(currentWorkspace);
+  const lastSavedWsRef = useRef(JSON.stringify(savedWs ?? null));
+  const changeRef = useRef(change);
+  changeRef.current = change;
+
+  useEffect(() => {
+    if (serializedWs === lastSavedWsRef.current) return;
+    const timer = setTimeout(() => {
+      lastSavedWsRef.current = serializedWs;
+      void changeRef.current((current) => ({
+        ...current,
+        analyticsWorkspace: workspaceRef.current,
+      }));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [serializedWs]);
+
+  useEffect(() => {
+    return () => {
+      const finalSerialized = JSON.stringify(workspaceRef.current);
+      if (finalSerialized !== lastSavedWsRef.current) {
+        lastSavedWsRef.current = finalSerialized;
+        void changeRef.current((current) => ({
+          ...current,
+          analyticsWorkspace: workspaceRef.current,
+        }));
+      }
+    };
+  }, []);
 
   const online = network;
-  const teamFlags = session.teamFlags ?? {};
-  const activeEventData = eventKey === "all" ? session.events[session.eventKey] : session.events[eventKey];
-  const activeSchedule = eventKey === session.eventKey ? session.schedule : (activeEventData?.matches ?? []);
+  const picklistEventKey = eventKey === "all" ? session.eventKey : eventKey;
+  const picklist: EventPicklist = session.picklistByEvent?.[picklistEventKey] ?? EMPTY_PICKLIST;
 
-  async function toggleTeamFlag(teamNumber: number, nextFlag: "star" | "out") {
+  const activeEventData = eventKey === "all" ? session.events[session.eventKey] : session.events[eventKey];
+  const activeSchedule = eventKey === "all" ? session.schedule : (activeEventData?.matches ?? []);
+
+  async function updatePicklist(updater: (current: EventPicklist) => EventPicklist) {
     if (!isLead) return;
     await change((current) => {
-      const currentFlags = { ...(current.teamFlags ?? {}) };
-      if (currentFlags[teamNumber] === nextFlag) {
-        delete currentFlags[teamNumber];
-      } else {
-        currentFlags[teamNumber] = nextFlag;
-      }
-      return { ...current, teamFlags: currentFlags };
+      const existing = current.picklistByEvent?.[picklistEventKey] ?? EMPTY_PICKLIST;
+      return {
+        ...current,
+        picklistByEvent: {
+          ...current.picklistByEvent,
+          [picklistEventKey]: updater(existing),
+        },
+      };
     });
   }
+
+  function toggleStar(teamNumber: number) {
+    void updatePicklist((curr) => {
+      const exists = curr.starred.includes(teamNumber);
+      return {
+        ...curr,
+        starred: exists
+          ? curr.starred.filter((t) => t !== teamNumber)
+          : [...curr.starred, teamNumber],
+        out: exists ? curr.out : curr.out.filter((t) => t !== teamNumber),
+      };
+    });
+  }
+
+  function moveStar(teamNumber: number, delta: -1 | 1) {
+    void updatePicklist((curr) => {
+      const idx = curr.starred.indexOf(teamNumber);
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= curr.starred.length) return curr;
+      const next = [...curr.starred];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...curr, starred: next };
+    });
+  }
+
+  function togglePicked(teamNumber: number) {
+    void updatePicklist((curr) => ({
+      ...curr,
+      picked: curr.picked.includes(teamNumber)
+        ? curr.picked.filter((t) => t !== teamNumber)
+        : [...curr.picked, teamNumber],
+    }));
+  }
+
+  function toggleOut(teamNumber: number) {
+    void updatePicklist((curr) => {
+      const exists = curr.out.includes(teamNumber);
+      return {
+        ...curr,
+        out: exists ? curr.out.filter((t) => t !== teamNumber) : [...curr.out, teamNumber],
+        starred: exists ? curr.starred : curr.starred.filter((t) => t !== teamNumber),
+      };
+    });
+  }
+
+  function toggleExtraCol(col: OptionalCol) {
+    setExtraColumns((curr) =>
+      curr.includes(col) ? curr.filter((item) => item !== col) : [...curr, col],
+    );
+  }
+
+  const visibleCols = new Set<OptionalCol>(
+    customRating ? [...extraColumns, "customRating"] : extraColumns,
+  );
 
   async function startEdit(report: Report) {
     setActionError("");
@@ -305,20 +470,24 @@ export default function Analytics({
     (minMatches > 0 ? 1 : 0) +
     (maxDeadRate !== "" ? 1 : 0) +
     (minClimb > 0 ? 1 : 0) +
+    (minConsistency > 0 ? 1 : 0) +
     Object.values(pitFilters).filter(Boolean).length +
     fieldRules.length +
     (scout.trim() ? 1 : 0);
 
   const filteredTeams = useMemo(() => {
     const filtered = allTeamStats.filter((row) => {
-      const flag = isLead ? teamFlags[row.team] : undefined;
-      if (isLead && !showRuledOut && flag === "out") return false;
-      if (isLead && onlyStarred && flag !== "star") return false;
+      if (isLead) {
+        if (!showRuledOut && picklist.out.includes(row.team)) return false;
+        if (hidePicked && picklist.picked.includes(row.team)) return false;
+        if (onlyStarred && !picklist.starred.includes(row.team)) return false;
+      }
       if (searchTerms.numbers.length && !searchTerms.numbers.includes(String(row.team))) return false;
       if (searchTerms.text && !row.searchText.includes(searchTerms.text)) return false;
       if (row.matches < minMatches) return false;
       if (maxDeadRate !== "" && row.matches > 0 && row.deadRate > maxDeadRate) return false;
       if (minClimb > 0 && row.climb < minClimb && row.maxClimb < minClimb) return false;
+      if (minConsistency > 0 && (row.consistency === null || row.consistency < minConsistency)) return false;
       if (pitFilters.trench && !row.underTrench) return false;
       if (pitFilters.bump && !row.overBump) return false;
       if (pitFilters.sotm && !row.pitShootOnMove && row.sotmRate <= 0) return false;
@@ -331,22 +500,21 @@ export default function Analytics({
       return true;
     });
 
-    return filtered.sort((a, b) => {
-      const valA = sortMetricValue(a, sortBy, weights);
-      const valB = sortMetricValue(b, sortBy, weights);
-      const primary = sortAsc ? valA - valB : valB - valA;
-      return primary || a.team - b.team;
-    });
+    return filtered.sort((a, b) =>
+      compareTeams(a, b, sortBy, sortAsc, weights, isLead ? picklist.starred : []),
+    );
   }, [
     allTeamStats,
     isLead,
-    teamFlags,
+    picklist,
     showRuledOut,
+    hidePicked,
     onlyStarred,
     searchTerms,
     minMatches,
     maxDeadRate,
     minClimb,
+    minConsistency,
     pitFilters,
     fieldRules,
     sortBy,
@@ -409,6 +577,7 @@ export default function Analytics({
   }, [searchTerms.numbers, allTeamStats, filteredTeams]);
 
   const chartTeams = filteredTeams.filter((row) => row.matches > 0);
+  const consistencyChartTeams = filteredTeams.filter((row) => row.consistency !== null);
   const barChartTeams = chartTeams.slice(0, 20);
 
   const singleTeamObjective = useMemo(() => {
@@ -435,8 +604,11 @@ export default function Analytics({
     .sort(([a], [b]) => a - b)
     .map(([start, reports]) => ({ fuel: `${start}–${start + 24}`, reports }));
 
-  const average = (key: "total" | "climbRate" | "defense") =>
+  const average = (key: "total" | "climbRate") =>
     chartTeams.length ? chartTeams.reduce((sum, item) => sum + item[key], 0) / chartTeams.length : 0;
+  const avgConsistency = consistencyChartTeams.length
+    ? consistencyChartTeams.reduce((sum, item) => sum + (item.consistency ?? 0), 0) / consistencyChartTeams.length
+    : null;
 
   const dossierIndex =
     dossierTeam !== null ? filteredTeams.findIndex((row) => row.team === dossierTeam) : -1;
@@ -456,7 +628,14 @@ export default function Analytics({
       setSortAsc((prev) => !prev);
     } else {
       setSortBy(field);
-      setSortAsc(field === "team" || field === "tbaRank" || field === "deadRate" || field === "tippedRate");
+      setSortAsc(
+        field === "team" ||
+          field === "tbaRank" ||
+          field === "deadRate" ||
+          field === "tippedRate" ||
+          field === "fuelStdDev" ||
+          field === "pickOrder",
+      );
     }
   }
 
@@ -464,6 +643,7 @@ export default function Analytics({
     setPreset(key);
     if (RANK_PRESETS[key]) {
       setWeights(RANK_PRESETS[key].weights);
+      setCustomRating(true);
       setSortBy("score");
       setSortAsc(false);
     }
@@ -472,6 +652,7 @@ export default function Analytics({
   function updateWeight(key: keyof RankWeights, val: number) {
     setPreset("custom");
     setWeights((curr) => ({ ...curr, [key]: val }));
+    setCustomRating(true);
     setSortBy("score");
     setSortAsc(false);
   }
@@ -488,6 +669,7 @@ export default function Analytics({
     setMinMatches(0);
     setMaxDeadRate("");
     setMinClimb(0);
+    setMinConsistency(0);
     setPitFilters({ trench: false, bump: false, sotm: false, pass: false, hasPit: false, hasSubj: false });
     setFieldRules([]);
     setOnlyStarred(false);
@@ -528,7 +710,6 @@ export default function Analytics({
         ))}
       </div>
 
-      {/* Compact Always-Clean Control Strip */}
       <div className="space-y-3">
         <div className="filter-bar">
           <label className="flex-1 min-w-[220px]">
@@ -554,7 +735,18 @@ export default function Analytics({
               <select
                 className="field"
                 value={sortBy}
-                onChange={(event) => setSortBy(event.target.value as SortField)}
+                onChange={(event) => {
+                  const next = event.target.value as SortField;
+                  setSortBy(next);
+                  setSortAsc(
+                    next === "team" ||
+                      next === "tbaRank" ||
+                      next === "deadRate" ||
+                      next === "tippedRate" ||
+                      next === "fuelStdDev" ||
+                      next === "pickOrder",
+                  );
+                }}
               >
                 {Object.entries(SORT_LABELS).map(([key, label]) => (
                   <option key={key} value={key}>
@@ -577,11 +769,19 @@ export default function Analytics({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant={weightsOpen ? "secondary" : "outline"}
+            variant={columnsOpen || extraColumns.length > 0 ? "secondary" : "outline"}
+            onClick={() => setColumnsOpen((open) => !open)}
+          >
+            <Columns3 size={14} />
+            Columns{extraColumns.length > 0 ? ` (+${extraColumns.length})` : ""}
+          </Button>
+          <Button
+            size="sm"
+            variant={weightsOpen || customRating ? "secondary" : "outline"}
             onClick={() => setWeightsOpen((open) => !open)}
           >
             <SlidersHorizontal size={14} />
-            Rank weights: {preset === "custom" ? "Custom" : RANK_PRESETS[preset].label}
+            Custom rating{customRating ? `: ${preset === "custom" ? "Custom" : RANK_PRESETS[preset].label}` : ""}
           </Button>
           <Button
             size="sm"
@@ -595,10 +795,28 @@ export default function Analytics({
               <Button
                 size="sm"
                 variant={onlyStarred ? "default" : "outline"}
-                onClick={() => setOnlyStarred((prev) => !prev)}
+                onClick={() => {
+                  const next = !onlyStarred;
+                  setOnlyStarred(next);
+                  if (next) {
+                    setSortBy("pickOrder");
+                    setSortAsc(true);
+                  } else if (sortBy === "pickOrder") {
+                    setSortBy("total");
+                    setSortAsc(false);
+                  }
+                }}
               >
                 <Star size={14} />
-                Starred ({Object.values(teamFlags).filter((f) => f === "star").length})
+                Shortlist ({picklist.starred.length})
+              </Button>
+              <Button
+                size="sm"
+                variant={hidePicked ? "outline" : "secondary"}
+                onClick={() => setHidePicked((prev) => !prev)}
+              >
+                <CheckCircle2 size={14} />
+                {hidePicked ? `Hide picked (${picklist.picked.length})` : `Showing picked (${picklist.picked.length})`}
               </Button>
               <Button
                 size="sm"
@@ -606,7 +824,7 @@ export default function Analytics({
                 onClick={() => setShowRuledOut((prev) => !prev)}
               >
                 <Ban size={14} />
-                {showRuledOut ? "Showing ruled out" : "Hide ruled out"}
+                {showRuledOut ? `Showing DNP (${picklist.out.length})` : `Hide DNP (${picklist.out.length})`}
               </Button>
             </>
           )}
@@ -617,17 +835,64 @@ export default function Analytics({
           )}
         </div>
 
+        {columnsOpen && (
+          <Card>
+            <CardContent className="pt-4">
+              <div className="flex flex-wrap gap-2">
+                {OPTIONAL_COLUMNS.map((col) => {
+                  const active = visibleCols.has(col.key);
+                  return (
+                    <Button
+                      key={col.key}
+                      size="sm"
+                      variant={active ? "default" : "outline"}
+                      onClick={() => {
+                        if (col.key === "customRating" && customRating && !extraColumns.includes("customRating")) {
+                          setCustomRating(false);
+                        } else {
+                          toggleExtraCol(col.key);
+                        }
+                      }}
+                    >
+                      {col.label}
+                    </Button>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {weightsOpen && (
           <Card>
             <CardContent className="pt-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-sm">Priority ranking weights</strong>
+                <div className="flex flex-wrap items-center gap-3">
+                  <strong className="text-sm">Custom rating (optional, evidence-weighted)</strong>
+                  <Button
+                    size="sm"
+                    variant={customRating ? "default" : "outline"}
+                    onClick={() => {
+                      const next = !customRating;
+                      setCustomRating(next);
+                      if (next) {
+                        setSortBy("score");
+                        setSortAsc(false);
+                      } else if (sortBy === "score") {
+                        setSortBy("total");
+                        setSortAsc(false);
+                      }
+                    }}
+                  >
+                    {customRating ? "Enabled" : "Enable custom rating"}
+                  </Button>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {Object.entries(RANK_PRESETS).map(([key, item]) => (
                     <Button
                       key={key}
                       size="sm"
-                      variant={preset === key ? "default" : "outline"}
+                      variant={customRating && preset === key ? "default" : "outline"}
                       onClick={() => applyPreset(key)}
                     >
                       {item.label}
@@ -640,6 +905,7 @@ export default function Analytics({
                   ["autoFuel", "Auto fuel"],
                   ["teleopFuel", "Teleop fuel"],
                   ["climb", "Climb level & %"],
+                  ["consistency", "Consistency"],
                   ["opr", "OPR"],
                   ["defense", "Defense"],
                   ["reliability", "Dead / Tipped penalty"],
@@ -669,7 +935,7 @@ export default function Analytics({
         {filtersOpen && (
           <Card>
             <CardContent className="pt-4 space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <label className="block space-y-1">
                   Min matches scouted
                   <select
@@ -685,7 +951,20 @@ export default function Analytics({
                   </select>
                 </label>
                 <label className="block space-y-1">
-                  Min avg/max climb level
+                  Min consistency
+                  <select
+                    className="field"
+                    value={minConsistency}
+                    onChange={(e) => setMinConsistency(Number(e.target.value))}
+                  >
+                    <option value={0}>Any</option>
+                    <option value={50}>50%+</option>
+                    <option value={70}>70%+</option>
+                    <option value={85}>85%+</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  Min climb level
                   <select
                     className="field"
                     value={minClimb}
@@ -742,7 +1021,7 @@ export default function Analytics({
 
               <div className="border-t border-border pt-3 space-y-2">
                 <strong className="block text-xs uppercase tracking-wider text-muted-foreground">
-                  Filter any report field (objective, subjective, pit)
+                  Filter any report field
                 </strong>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="min-w-[210px] flex-1 space-y-1">
@@ -837,16 +1116,13 @@ export default function Analytics({
       </div>
 
       <div className="metrics-grid">
+        <Metric label="Teams matching" value={`${filteredTeams.length} / ${allTeamStats.length}`} />
+        <Metric label="Average fuel" value={number(average("total"))} />
         <Metric
-          label="Teams matching"
-          value={`${filteredTeams.length} / ${allTeamStats.length}`}
-        />
-        <Metric
-          label="Average fuel"
-          value={number(average("total"))}
+          label="Consistency"
+          value={avgConsistency !== null ? `${avgConsistency.toFixed(0)}%` : "—"}
         />
         <Metric label="Climb success" value={`${average("climbRate").toFixed(0)}%`} />
-        <Metric label="Defense rating" value={number(average("defense"))} />
       </div>
 
       {view === "teams" && (
@@ -859,65 +1135,134 @@ export default function Analytics({
               <table>
                 <thead>
                   <tr>
-                    {isLead && <th>Pick</th>}
+                    {isLead && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("pickOrder")}>
+                        Pick{sortIndicator("pickOrder")}
+                      </th>
+                    )}
                     <th className="cursor-pointer" onClick={() => toggleHeaderSort("team")}>
                       Team{sortIndicator("team")}
                     </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("score")}>
-                      Score{sortIndicator("score")}
+                    {visibleCols.has("customRating") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("score")}>
+                        Custom rating{sortIndicator("score")}
+                      </th>
+                    )}
+                    {visibleCols.has("tbaRank") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("tbaRank")}>
+                        Rank{sortIndicator("tbaRank")}
+                      </th>
+                    )}
+                    {visibleCols.has("opr") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("opr")}>
+                        OPR{sortIndicator("opr")}
+                      </th>
+                    )}
+                    {visibleCols.has("auto") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("auto")}>
+                        Auto{sortIndicator("auto")}
+                      </th>
+                    )}
+                    {visibleCols.has("teleop") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("teleop")}>
+                        Teleop{sortIndicator("teleop")}
+                      </th>
+                    )}
+                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("total")}>
+                      Avg fuel{sortIndicator("total")}
                     </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("tbaRank")}>
-                      Rank{sortIndicator("tbaRank")}
+                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("last3Total")}>
+                      Last 3{sortIndicator("last3Total")}
                     </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("localOpr")}>
-                      OPR{sortIndicator("localOpr")}
+                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("climbRate")}>
+                      Climb %{sortIndicator("climbRate")}
+                    </th>
+                    {visibleCols.has("climbLevel") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("climb")}>
+                        Climb lvl{sortIndicator("climb")}
+                      </th>
+                    )}
+                    {visibleCols.has("consistency") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("consistency")}>
+                        Consistency{sortIndicator("consistency")}
+                      </th>
+                    )}
+                    {visibleCols.has("stdDev") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("fuelStdDev")}>
+                        ±σ{sortIndicator("fuelStdDev")}
+                      </th>
+                    )}
+                    {visibleCols.has("defense") && (
+                      <th className="cursor-pointer" onClick={() => toggleHeaderSort("defense")}>
+                        Def{sortIndicator("defense")}
+                      </th>
+                    )}
+                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("deadRate")}>
+                      Dead %{sortIndicator("deadRate")}
                     </th>
                     <th className="cursor-pointer" onClick={() => toggleHeaderSort("matches")}>
                       Matches{sortIndicator("matches")}
                     </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("auto")}>
-                      Auto{sortIndicator("auto")}
-                    </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("teleop")}>
-                      Teleop{sortIndicator("teleop")}
-                    </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("total")}>
-                      Fuel (L3){sortIndicator("total")}
-                    </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("climb")}>
-                      Climb{sortIndicator("climb")}
-                    </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("defense")}>
-                      Def{sortIndicator("defense")}
-                    </th>
-                    <th className="cursor-pointer" onClick={() => toggleHeaderSort("deadRate")}>
-                      Dead{sortIndicator("deadRate")}
-                    </th>
-                    <th>Tags</th>
+                    {visibleCols.has("tags") && <th>Tags</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredTeams.map((row) => {
-                    const flag = isLead ? teamFlags[row.team] : undefined;
-                    const score = scoreTeam(row, weights);
+                    const starIndex = isLead ? picklist.starred.indexOf(row.team) : -1;
+                    const isPicked = isLead && picklist.picked.includes(row.team);
+                    const isOut = isLead && picklist.out.includes(row.team);
+                    const rating = scoreTeam(row, weights);
                     return (
-                      <tr key={row.team} className={flag === "out" ? "opacity-50" : undefined}>
+                      <tr key={row.team} className={isOut || isPicked ? "opacity-55" : undefined}>
                         {isLead && (
                           <td>
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                aria-label={`Star Team ${row.team}`}
-                                className={flag === "star" ? "text-amber-300" : "text-muted-foreground"}
-                                onClick={() => void toggleTeamFlag(row.team, "star")}
+                                aria-label={`Shortlist Team ${row.team}`}
+                                className={starIndex >= 0 ? "text-amber-300 font-semibold text-xs flex items-center gap-0.5" : "text-muted-foreground"}
+                                onClick={() => toggleStar(row.team)}
                               >
-                                <Star size={14} fill={flag === "star" ? "currentColor" : "none"} />
+                                <Star size={14} fill={starIndex >= 0 ? "currentColor" : "none"} />
+                                {starIndex >= 0 && <span>{starIndex + 1}</span>}
+                              </button>
+                              {starIndex >= 0 && (onlyStarred || sortBy === "pickOrder") && (
+                                <>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move Team ${row.team} up`}
+                                    disabled={starIndex === 0}
+                                    className="text-muted-foreground disabled:opacity-30"
+                                    onClick={() => moveStar(row.team, -1)}
+                                  >
+                                    <ArrowUp size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move Team ${row.team} down`}
+                                    disabled={starIndex >= picklist.starred.length - 1}
+                                    className="text-muted-foreground disabled:opacity-30"
+                                    onClick={() => moveStar(row.team, 1)}
+                                  >
+                                    <ArrowDown size={13} />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={`Mark Team ${row.team} picked`}
+                                title={isPicked ? "Picked" : "Mark picked"}
+                                className={isPicked ? "text-emerald-400" : "text-muted-foreground"}
+                                onClick={() => togglePicked(row.team)}
+                              >
+                                <CheckCircle2 size={14} />
                               </button>
                               <button
                                 type="button"
                                 aria-label={`Rule out Team ${row.team}`}
-                                className={flag === "out" ? "text-rose-400" : "text-muted-foreground"}
-                                onClick={() => void toggleTeamFlag(row.team, "out")}
+                                title={isOut ? "Ruled out (DNP)" : "Rule out (DNP)"}
+                                className={isOut ? "text-rose-400" : "text-muted-foreground"}
+                                onClick={() => toggleOut(row.team)}
                               >
                                 <Ban size={14} />
                               </button>
@@ -925,55 +1270,80 @@ export default function Analytics({
                           </td>
                         )}
                         <td>
-                          <button
-                            className="text-left"
-                            onClick={() => setDossierTeam(row.team)}
-                          >
+                          <button className="text-left" onClick={() => setDossierTeam(row.team)}>
                             <b className="text-primary">{row.team}</b>
-                            <span className="block text-[11px] text-muted-foreground max-w-[140px] truncate">
-                              {row.name}
-                            </span>
+                            {row.name && row.name !== `Team ${row.team}` && (
+                              <span className="block text-[11px] text-muted-foreground max-w-[140px] truncate">
+                                {row.name}
+                              </span>
+                            )}
                           </button>
                         </td>
-                        <td>
-                          <b>{score.toFixed(1)}</b>
-                        </td>
-                        <td>{row.tbaRank !== null ? `#${row.tbaRank}` : "—"}</td>
-                        <td>
-                          {row.localOpr !== null
-                            ? row.localOpr.toFixed(1)
-                            : row.tbaOpr !== null
-                              ? row.tbaOpr.toFixed(1)
-                              : "—"}
-                        </td>
-                        <td>{row.matches}</td>
-                        <td>{row.matches ? number(row.auto) : "—"}</td>
-                        <td>{row.matches ? number(row.teleop) : "—"}</td>
+                        {visibleCols.has("customRating") && (
+                          <td>
+                            {rating !== null ? (
+                              <span>
+                                <b>{rating.toFixed(1)}</b>
+                                {row.matches < 3 && (
+                                  <small className="ml-1 text-[10px] text-amber-300">
+                                    ({row.matches}m)
+                                  </small>
+                                )}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        )}
+                        {visibleCols.has("tbaRank") && (
+                          <td>{row.tbaRank !== null ? `#${row.tbaRank}` : "—"}</td>
+                        )}
+                        {visibleCols.has("opr") && (
+                          <td>
+                            {row.localOpr !== null
+                              ? row.localOpr.toFixed(1)
+                              : row.tbaOpr !== null
+                                ? row.tbaOpr.toFixed(1)
+                                : "—"}
+                          </td>
+                        )}
+                        {visibleCols.has("auto") && (
+                          <td>{row.matches ? number(row.auto) : "—"}</td>
+                        )}
+                        {visibleCols.has("teleop") && (
+                          <td>{row.matches ? number(row.teleop) : "—"}</td>
+                        )}
                         <td>
                           <b>{row.matches ? number(row.total) : "—"}</b>
-                          {row.matches > 0 && (
-                            <span className="text-xs text-muted-foreground">
-                              {" "}
-                              ({number(row.last3Total)})
-                            </span>
-                          )}
                         </td>
-                        <td>
-                          {row.matches
-                            ? `L${row.climb.toFixed(1)} (${row.climbRate.toFixed(0)}%)`
-                            : row.pitClimb || "—"}
-                        </td>
-                        <td>{row.matches ? number(row.defense) : "—"}</td>
+                        <td>{row.matches ? number(row.last3Total) : "—"}</td>
+                        <td>{row.matches ? `${row.climbRate.toFixed(0)}%` : "—"}</td>
+                        {visibleCols.has("climbLevel") && (
+                          <td>{row.matches ? `L${row.climb.toFixed(1)}` : row.pitClimb || "—"}</td>
+                        )}
+                        {visibleCols.has("consistency") && (
+                          <td>{row.consistency !== null ? `${row.consistency}%` : "—"}</td>
+                        )}
+                        {visibleCols.has("stdDev") && (
+                          <td>{row.fuelStdDev !== null ? `±${row.fuelStdDev.toFixed(1)}` : "—"}</td>
+                        )}
+                        {visibleCols.has("defense") && (
+                          <td>{row.matches ? number(row.defense) : "—"}</td>
+                        )}
                         <td>{row.matches ? `${row.deadRate.toFixed(0)}%` : "—"}</td>
-                        <td>
-                          <div className="flex flex-wrap gap-1">
-                            {row.underTrench && <span className="pill">Trench</span>}
-                            {(row.pitShootOnMove || row.sotmRate >= 50) && <span className="pill">SOTM</span>}
-                            {row.pitPassFuel && <span className="pill">Pass</span>}
-                            {row.pit > 0 && <span className="pill">Pit</span>}
-                            {row.subjective > 0 && <span className="pill">Subj {row.subjective}</span>}
-                          </div>
-                        </td>
+                        <td>{row.matches}</td>
+                        {visibleCols.has("tags") && (
+                          <td>
+                            <div className="flex flex-wrap gap-1">
+                              {isPicked && <span className="pill text-emerald-300 border-emerald-500/50">Picked</span>}
+                              {row.underTrench && <span className="pill">Trench</span>}
+                              {(row.pitShootOnMove || row.sotmRate >= 50) && <span className="pill">SOTM</span>}
+                              {row.pitPassFuel && <span className="pill">Pass</span>}
+                              {row.pit > 0 && <span className="pill">Pit</span>}
+                              {row.subjective > 0 && <span className="pill">Subj {row.subjective}</span>}
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -1034,6 +1404,11 @@ export default function Analytics({
                             <span className="pill">
                               Fuel {info?.matches ? info.total.toFixed(1) : "—"} (Auto {info?.matches ? info.auto.toFixed(1) : "—"})
                             </span>
+                            {info?.consistency !== null && info?.consistency !== undefined && (
+                              <span className="pill">
+                                Cons {info.consistency}% (±{info.fuelStdDev?.toFixed(1)})
+                              </span>
+                            )}
                             <span className="pill">
                               Climb {info?.matches ? `L${info.climb.toFixed(1)} (${info.climbRate.toFixed(0)}%)` : info?.pitClimb || "—"}
                             </span>
@@ -1065,13 +1440,18 @@ export default function Analytics({
               <CardTitle>
                 {chart === "bubble"
                   ? "Fuel vs. climb consistency"
-                  : singleSelectedTeam
-                    ? `Team ${singleSelectedTeam.team} fuel over matches`
-                    : "Top 20 filtered teams by fuel"}
+                  : chart === "consistency"
+                    ? "Fuel vs. scoring consistency"
+                    : singleSelectedTeam
+                      ? `Team ${singleSelectedTeam.team} fuel over matches`
+                      : "Top 20 filtered teams by fuel"}
               </CardTitle>
               <div className="segmented" aria-label="Chart type">
                 <button aria-pressed={chart === "fuel"} onClick={() => setChart("fuel")}>
                   {singleSelectedTeam ? "Fuel trend" : "Fuel by team"}
+                </button>
+                <button aria-pressed={chart === "consistency"} onClick={() => setChart("consistency")}>
+                  Consistency vs fuel
                 </button>
                 <button aria-pressed={chart === "bubble"} onClick={() => setChart("bubble")}>
                   Fuel vs climb
@@ -1079,15 +1459,21 @@ export default function Analytics({
               </div>
             </CardHeader>
             <CardContent>
-              {chartTeams.length ? (
+              {(chart === "consistency" ? consistencyChartTeams.length : chartTeams.length) ? (
                 <div className="chart-height">
                   <ResponsiveContainer width="100%" height="100%">
-                    {chart === "bubble" ? (
+                    {chart === "bubble" || chart === "consistency" ? (
                       <ScatterChart margin={{ right: 20, bottom: 20 }}>
                         <CartesianGrid stroke="#2a3544" />
                         <XAxis type="number" dataKey="total" name="Average fuel" />
-                        <YAxis type="number" dataKey="climbRate" name="Climb success" unit="%" domain={[0, 100]} />
-                        <ZAxis dataKey="reports" name="Reports" range={[60, 400]} />
+                        <YAxis
+                          type="number"
+                          dataKey={chart === "consistency" ? "consistency" : "climbRate"}
+                          name={chart === "consistency" ? "Consistency" : "Climb success"}
+                          unit="%"
+                          domain={[0, 100]}
+                        />
+                        <ZAxis dataKey="matches" name="Matches" range={[60, 400]} />
                         <Tooltip
                           cursor={{ strokeDasharray: "3 3" }}
                           content={({ active, payload }) => {
@@ -1095,14 +1481,22 @@ export default function Analytics({
                             return active && row ? (
                               <div className="chart-tooltip">
                                 <strong>Team {row.team}</strong>
-                                <p>Average fuel: {number(row.total)}</p>
+                                <p>
+                                  Average fuel: {number(row.total)}
+                                  {row.fuelStdDev !== null ? ` (±${row.fuelStdDev.toFixed(1)})` : ""}
+                                </p>
+                                {row.consistency !== null && <p>Consistency: {row.consistency}%</p>}
                                 <p>Climb success: {row.climbRate.toFixed(0)}%</p>
-                                <p>{row.reports} reports</p>
+                                <p>{row.matches} matches</p>
                               </div>
                             ) : null;
                           }}
                         />
-                        <Scatter name="Teams" data={chartTeams} fill="#fb7185" />
+                        <Scatter
+                          name="Teams"
+                          data={chart === "consistency" ? consistencyChartTeams : chartTeams}
+                          fill={chart === "consistency" ? "#38bdf8" : "#fb7185"}
+                        />
                       </ScatterChart>
                     ) : singleSelectedTeam ? (
                       <LineChart data={trend}>
@@ -1128,7 +1522,11 @@ export default function Analytics({
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <p className="empty">No objective reports match the current filters.</p>
+                <p className="empty">
+                  {chart === "consistency"
+                    ? "Need 2+ matches per team to plot scoring consistency."
+                    : "No objective reports match the current filters."}
+                </p>
               )}
             </CardContent>
           </Card>
@@ -1283,8 +1681,15 @@ export default function Analytics({
         <TeamDossierCard
           team={activeDossier}
           session={session}
-          flag={isLead ? teamFlags[activeDossier.team] : undefined}
-          score={scoreTeam(activeDossier, weights)}
+          pickRank={
+            isLead && picklist.starred.includes(activeDossier.team)
+              ? picklist.starred.indexOf(activeDossier.team) + 1
+              : null
+          }
+          isPicked={isLead && picklist.picked.includes(activeDossier.team)}
+          isOut={isLead && picklist.out.includes(activeDossier.team)}
+          customRating={scoreTeam(activeDossier, weights)}
+          showCustomRating={customRating || visibleCols.has("customRating")}
           isLead={isLead}
           searchQuery={search}
           hasPrev={dossierIndex > 0}
@@ -1295,7 +1700,10 @@ export default function Analytics({
             dossierIndex < filteredTeams.length - 1 &&
             setDossierTeam(filteredTeams[dossierIndex + 1].team)
           }
-          onToggleFlag={isLead ? (teamNumber, next) => void toggleTeamFlag(teamNumber, next) : undefined}
+          onToggleStar={isLead ? toggleStar : undefined}
+          onMoveStar={isLead ? moveStar : undefined}
+          onTogglePicked={isLead ? togglePicked : undefined}
+          onToggleOut={isLead ? toggleOut : undefined}
           onEditReport={isLead ? (report) => void startEdit(report) : undefined}
           onClose={() => setDossierTeam(null)}
         />

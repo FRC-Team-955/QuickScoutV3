@@ -66,6 +66,8 @@ export type TeamSummary = {
   totalMax: number;
   totalMin: number;
   last3Total: number;
+  fuelStdDev: number | null;
+  consistency: number | null;
   matches: number;
   reports: number;
   climb: number;
@@ -182,11 +184,34 @@ export function summarizeTeams(
       );
       const auto = average((report) => Number(report.values.autoFuel ?? 0));
       const teleop = average((report) => Number(report.values.teleopFuel ?? 0));
+      const total = auto + teleop;
       const last3 = matches.slice(-3);
       const last3Total = average(
         (report) => Number(report.values.autoFuel ?? 0) + Number(report.values.teleopFuel ?? 0),
         last3,
       );
+      const tippedRate = average((report) => Number(isYes(report.values.tipped))) * 100;
+      const deadRate = average((report) => Number(isYes(report.values.dead))) * 100;
+      const fuelStdDev =
+        matchTotals.length >= 2
+          ? Math.sqrt(
+              matchTotals.reduce((sum, val) => sum + (val - total) ** 2, 0) / matchTotals.length,
+            )
+          : null;
+      const consistency =
+        fuelStdDev !== null
+          ? Math.round(
+              Math.max(
+                0,
+                Math.min(
+                  100,
+                  100 *
+                    (1 - Math.min(1, fuelStdDev / Math.max(10, total))) *
+                    Math.max(0, 1 - (deadRate + tippedRate * 0.5) / 100),
+                ),
+              ),
+            )
+          : null;
 
       const pitReports = allForTeam.filter((report) => report.mode === "pit");
       const latestPit = pitReports[0] ?? null;
@@ -220,10 +245,12 @@ export function summarizeTeams(
         autoMax: autoPerMatch.length ? Math.max(...autoPerMatch) : 0,
         teleop,
         teleopMax: teleopPerMatch.length ? Math.max(...teleopPerMatch) : 0,
-        total: auto + teleop,
+        total,
         totalMax: matchTotals.length ? Math.max(...matchTotals) : 0,
         totalMin: matchTotals.length ? Math.min(...matchTotals) : 0,
         last3Total,
+        fuelStdDev,
+        consistency,
         matches: matches.length,
         reports: entries.length,
         climb: average((report) => climbLevel(report.values.climb)),
@@ -232,8 +259,8 @@ export function summarizeTeams(
         autoClimbRate: average((report) => Number(isYes(report.values.autoClimb))) * 100,
         sotmRate: average((report) => Number(isYes(report.values.shootingOnMove))) * 100,
         defense: average((report) => defenseValue(report.values.defense)),
-        tippedRate: average((report) => Number(isYes(report.values.tipped))) * 100,
-        deadRate: average((report) => Number(isYes(report.values.dead))) * 100,
+        tippedRate,
+        deadRate,
         pit: pitReports.length,
         subjective: subjReports.length,
         tbaRank: rankRow?.rank ?? null,
@@ -270,6 +297,7 @@ export type RankWeights = {
   climb: number;
   opr: number;
   defense: number;
+  consistency: number;
   reliability: number;
   pitBonus: number;
 };
@@ -277,38 +305,129 @@ export type RankWeights = {
 export const RANK_PRESETS: Record<string, { label: string; weights: RankWeights }> = {
   balanced: {
     label: "Balanced",
-    weights: { autoFuel: 1.5, teleopFuel: 1.0, climb: 2.0, opr: 1.0, defense: 1.0, reliability: 2.0, pitBonus: 1.0 },
+    weights: { autoFuel: 1.5, teleopFuel: 1.0, climb: 2.0, opr: 1.0, defense: 1.0, consistency: 2.0, reliability: 2.0, pitBonus: 1.0 },
   },
   fuel: {
     label: "Auto + Fuel",
-    weights: { autoFuel: 2.5, teleopFuel: 2.0, climb: 0.5, opr: 1.5, defense: 0, reliability: 1.5, pitBonus: 1.0 },
+    weights: { autoFuel: 2.5, teleopFuel: 2.0, climb: 0.5, opr: 1.5, defense: 0, consistency: 1.5, reliability: 1.5, pitBonus: 1.0 },
   },
   climb: {
     label: "Endgame / Climb",
-    weights: { autoFuel: 1.0, teleopFuel: 0.75, climb: 4.0, opr: 0.75, defense: 0.5, reliability: 2.5, pitBonus: 0.5 },
+    weights: { autoFuel: 1.0, teleopFuel: 0.75, climb: 4.0, opr: 0.75, defense: 0.5, consistency: 2.0, reliability: 2.5, pitBonus: 0.5 },
   },
   defense: {
     label: "Defense / Support",
-    weights: { autoFuel: 0.5, teleopFuel: 0.5, climb: 1.5, opr: 0.5, defense: 4.0, reliability: 3.0, pitBonus: 2.0 },
+    weights: { autoFuel: 0.5, teleopFuel: 0.5, climb: 1.5, opr: 0.5, defense: 4.0, consistency: 2.5, reliability: 3.0, pitBonus: 2.0 },
   },
 };
 
-export function scoreTeam(row: TeamSummary, w: RankWeights): number {
+export function scoreTeam(row: TeamSummary, w: RankWeights): number | null {
+  if (row.matches === 0) return null;
   const oprValue = row.localOpr ?? row.tbaOpr ?? 0;
   const pitCapabilities =
     (row.underTrench ? 4 : 0) +
     (row.pitShootOnMove ? 4 : 0) +
     (row.pitPassFuel ? 3 : 0) +
     (row.pitAutoCount > 0 ? Math.min(4, row.pitAutoCount) : 0);
-  const score =
+  const consistencyBonus = row.consistency !== null ? (row.consistency / 100) * 16 * w.consistency : 0;
+  const raw =
     row.auto * w.autoFuel +
     row.teleop * w.teleopFuel +
     (row.climb * 8 + (row.climbRate / 100) * 6) * w.climb +
     oprValue * 0.5 * w.opr +
     row.defense * 6 * w.defense +
+    consistencyBonus +
     pitCapabilities * w.pitBonus -
     (row.deadRate * 0.4 + row.tippedRate * 0.25) * w.reliability;
-  return Number.isFinite(score) ? score : 0;
+  const evidenceFactor = row.matches / (row.matches + 2);
+  const rating = raw * evidenceFactor;
+  return Number.isFinite(rating) ? rating : null;
+}
+
+export type SortField =
+  | "total"
+  | "score"
+  | "pickOrder"
+  | "team"
+  | "tbaRank"
+  | "opr"
+  | "localOpr"
+  | "tbaOpr"
+  | "auto"
+  | "teleop"
+  | "last3Total"
+  | "totalMax"
+  | "consistency"
+  | "fuelStdDev"
+  | "climb"
+  | "climbRate"
+  | "autoClimbRate"
+  | "defense"
+  | "sotmRate"
+  | "deadRate"
+  | "tippedRate"
+  | "matches"
+  | "pitHopper"
+  | "pitBps"
+  | "pitAutoCount"
+  | "subjective";
+
+export function sortMetricValue(
+  row: TeamSummary,
+  field: SortField,
+  weights: RankWeights,
+  starredOrder: number[] = [],
+): number | null {
+  switch (field) {
+    case "pickOrder": {
+      const idx = starredOrder.indexOf(row.team);
+      return idx >= 0 ? idx + 1 : null;
+    }
+    case "score":
+      return scoreTeam(row, weights);
+    case "opr":
+      return row.localOpr ?? row.tbaOpr;
+    case "localOpr":
+    case "tbaOpr":
+    case "tbaRank":
+    case "pitHopper":
+    case "pitBps":
+    case "consistency":
+    case "fuelStdDev":
+      return row[field];
+    case "auto":
+    case "teleop":
+    case "total":
+    case "last3Total":
+    case "totalMax":
+    case "climb":
+    case "climbRate":
+    case "autoClimbRate":
+    case "defense":
+    case "sotmRate":
+    case "deadRate":
+    case "tippedRate":
+      return row.matches > 0 ? row[field] : null;
+    default:
+      return row[field];
+  }
+}
+
+export function compareTeams(
+  a: TeamSummary,
+  b: TeamSummary,
+  field: SortField,
+  asc: boolean,
+  weights: RankWeights,
+  starredOrder: number[] = [],
+): number {
+  const valA = sortMetricValue(a, field, weights, starredOrder);
+  const valB = sortMetricValue(b, field, weights, starredOrder);
+  if (valA === null && valB === null) return b.matches - a.matches || a.team - b.team;
+  if (valA === null) return 1;
+  if (valB === null) return -1;
+  const primary = asc ? valA - valB : valB - valA;
+  return primary || b.matches - a.matches || a.team - b.team;
 }
 
 export type FieldFilterRule = {

@@ -248,6 +248,8 @@ export function teamSummaryCsv(
     teleop: number;
     total: number;
     last3Total: number;
+    consistency: number | null;
+    fuelStdDev: number | null;
     climb: number;
     maxClimb: number;
     climbRate: number;
@@ -276,6 +278,8 @@ export function teamSummaryCsv(
     "Avg Teleop",
     "Avg Fuel",
     "Last 3 Fuel",
+    "Consistency %",
+    "Fuel StdDev",
     "Avg Climb Level",
     "Max Climb",
     "Climb %",
@@ -302,6 +306,8 @@ export function teamSummaryCsv(
     row.teleop.toFixed(1),
     row.total.toFixed(1),
     row.last3Total.toFixed(1),
+    row.consistency !== null ? String(row.consistency) : "",
+    row.fuelStdDev !== null ? row.fuelStdDev.toFixed(1) : "",
     row.climb.toFixed(1),
     row.maxClimb,
     row.climbRate.toFixed(0),

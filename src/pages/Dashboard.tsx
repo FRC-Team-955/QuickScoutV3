@@ -100,7 +100,9 @@ export default function Dashboard({
                     <div className="team-summary-stats">
                       <strong>
                         {team.total.toFixed(1)}
-                        <small>Avg fuel</small>
+                        <small>
+                          Avg fuel{team.consistency !== null ? ` (${team.consistency}% cons)` : ""}
+                        </small>
                       </strong>
                       <strong>
                         {team.climbRate.toFixed(0)}%<small>Climb ({`L${team.climb.toFixed(1)}`})</small>

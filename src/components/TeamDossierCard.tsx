@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Ban, ChevronLeft, ChevronRight, Pencil, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, CheckCircle2, ChevronLeft, ChevronRight, Pencil, Star, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { formatFieldLabel, isYes, type TeamSummary } from "@/lib/analytics";
@@ -9,29 +9,41 @@ import { matchLabel, played } from "@/lib/tba";
 export default function TeamDossierCard({
   team,
   session,
-  flag,
-  score,
+  pickRank = null,
+  isPicked = false,
+  isOut = false,
+  customRating = null,
+  showCustomRating = false,
   isLead = false,
   searchQuery = "",
   hasPrev = false,
   hasNext = false,
   onPrev,
   onNext,
-  onToggleFlag,
+  onToggleStar,
+  onMoveStar,
+  onTogglePicked,
+  onToggleOut,
   onEditReport,
   onClose,
 }: {
   team: TeamSummary;
   session: Session;
-  flag?: "star" | "out";
-  score?: number;
+  pickRank?: number | null;
+  isPicked?: boolean;
+  isOut?: boolean;
+  customRating?: number | null;
+  showCustomRating?: boolean;
   isLead?: boolean;
   searchQuery?: string;
   hasPrev?: boolean;
   hasNext?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
-  onToggleFlag?: (teamNumber: number, next: "star" | "out") => void;
+  onToggleStar?: (teamNumber: number) => void;
+  onMoveStar?: (teamNumber: number, delta: -1 | 1) => void;
+  onTogglePicked?: (teamNumber: number) => void;
+  onToggleOut?: (teamNumber: number) => void;
   onEditReport?: (report: Report) => void;
   onClose: () => void;
 }) {
@@ -108,7 +120,8 @@ export default function TeamDossierCard({
             </div>
             <div className="min-w-0">
               <CardTitle id="team-dossier-title" className="truncate">
-                Team {team.team} — {team.name}
+                Team {team.team}
+                {team.name && team.name !== `Team ${team.team}` ? ` — ${team.name}` : ""}
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
                 {team.tbaRank !== null && <span>Rank #{team.tbaRank} ({team.tbaRecord})</span>}
@@ -116,29 +129,64 @@ export default function TeamDossierCard({
                 {team.tbaOpr !== null && <span>TBA OPR {team.tbaOpr.toFixed(1)}</span>}
                 {team.tbaDpr !== null && <span>DPR {team.tbaDpr.toFixed(1)}</span>}
                 {team.tbaCcwm !== null && <span>CCWM {team.tbaCcwm.toFixed(1)}</span>}
-                {score !== undefined && <span>Score {score.toFixed(1)}</span>}
+                {showCustomRating && customRating !== null && (
+                  <span>
+                    Custom rating {customRating.toFixed(1)} ({team.matches}m)
+                  </span>
+                )}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isLead && onToggleFlag && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isLead && (
               <>
                 <Button
-                  variant={flag === "star" ? "default" : "outline"}
+                  variant={pickRank !== null ? "default" : "outline"}
                   size="sm"
-                  onClick={() => onToggleFlag(team.team, "star")}
+                  onClick={() => onToggleStar?.(team.team)}
                 >
-                  <Star size={14} />
-                  {flag === "star" ? "Starred" : "Star"}
+                  <Star size={14} fill={pickRank !== null ? "currentColor" : "none"} />
+                  {pickRank !== null ? `Pick #${pickRank}` : "Shortlist"}
+                </Button>
+                {pickRank !== null && onMoveStar && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="px-2"
+                      aria-label="Move up shortlist"
+                      disabled={pickRank <= 1}
+                      onClick={() => onMoveStar(team.team, -1)}
+                    >
+                      <ArrowUp size={14} />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="px-2"
+                      aria-label="Move down shortlist"
+                      onClick={() => onMoveStar(team.team, 1)}
+                    >
+                      <ArrowDown size={14} />
+                    </Button>
+                  </>
+                )}
+                <Button
+                  variant={isPicked ? "secondary" : "outline"}
+                  size="sm"
+                  onClick={() => onTogglePicked?.(team.team)}
+                >
+                  <CheckCircle2 size={14} />
+                  {isPicked ? "Picked" : "Mark picked"}
                 </Button>
                 <Button
-                  variant={flag === "out" ? "destructive" : "outline"}
+                  variant={isOut ? "destructive" : "outline"}
                   size="sm"
-                  onClick={() => onToggleFlag(team.team, "out")}
+                  onClick={() => onToggleOut?.(team.team)}
                 >
                   <Ban size={14} />
-                  {flag === "out" ? "Ruled out" : "Rule out"}
+                  {isOut ? "DNP" : "Rule out"}
                 </Button>
               </>
             )}
@@ -166,10 +214,12 @@ export default function TeamDossierCard({
               </p>
             </div>
             <div className="metric">
-              <div className="metric-label">Range</div>
-              <strong>{team.matches ? `${team.totalMin.toFixed(0)}–${team.totalMax.toFixed(0)}` : "—"}</strong>
+              <div className="metric-label">Consistency</div>
+              <strong>{team.consistency !== null ? `${team.consistency}%` : "—"}</strong>
               <p>
-                {team.matches} match{team.matches === 1 ? "" : "es"}, {team.reports} report{team.reports === 1 ? "" : "s"}
+                {team.matches >= 2 && team.fuelStdDev !== null
+                  ? `±${team.fuelStdDev.toFixed(1)} fuel (${team.totalMin.toFixed(0)}–${team.totalMax.toFixed(0)}, ${team.matches}m)`
+                  : `${team.matches} match${team.matches === 1 ? "" : "es"}`}
               </p>
             </div>
             <div className="metric">

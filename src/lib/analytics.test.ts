@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("./firebase", () => ({ db: {} }));
-import { matchesFieldRule, RANK_PRESETS, scoreTeam, scoutRankings, summarizeTeams } from "./analytics";
+import { compareTeams, matchesFieldRule, RANK_PRESETS, scoreTeam, scoutRankings, summarizeTeams } from "./analytics";
 import { applyPublishedSchedule, formatPersonName, initialSession, type Report } from "./model";
 import { buildPublishedSchedule, parseQueueDoc } from "./sync";
 
@@ -18,7 +18,7 @@ const mkReport = (overrides: Partial<Report>): Report => ({
   ...overrides,
 });
 
-describe("analytics search, summary, and weighting", () => {
+describe("analytics search, summary, consistency, and sorting", () => {
   it("includes zero-report event teams and searches across subjective text fields", () => {
     const reports: Report[] = [
       mkReport({ team: 955, values: { autoFuel: 6, teleopFuel: 20, climb: "L3", defense: "Good" } }),
@@ -46,13 +46,69 @@ describe("analytics search, summary, and weighting", () => {
     const t955 = summary[0];
     expect(t955.underTrench).toBe(true);
     expect(t955.climb).toBe(3);
+    expect(t955.consistency).toBeNull(); // Only 1 match -> no false consistency score
     expect(t955.searchText).toContain("brownout recovery");
     expect(matchesFieldRule(t955.teamReports, { fieldKey: "driverSynchronization", op: "contains", value: "brownout" })).toBe(true);
     expect(matchesFieldRule(t955.teamReports, { fieldKey: "autoFuel", op: "gte", value: "5" })).toBe(true);
     expect(matchesFieldRule(t955.teamReports, { fieldKey: "autoFuel", op: "gte", value: "10" })).toBe(false);
 
-    const climbHeavy = scoreTeam(t955, RANK_PRESETS.climb.weights);
-    expect(climbHeavy).toBeGreaterThan(scoreTeam(summary[1], RANK_PRESETS.climb.weights));
+    expect(scoreTeam(summary[1], RANK_PRESETS.climb.weights)).toBeNull();
+    expect(scoreTeam(t955, RANK_PRESETS.climb.weights)).toBeGreaterThan(0);
+  });
+
+  it("computes consistency, weights sample evidence, and keeps missing values at bottom when sorting", () => {
+    const consistentReports = [1, 2, 3, 4, 5, 6].map((n) =>
+      mkReport({ team: 955, matchId: `2026joh_qm${n}`, values: { autoFuel: 5, teleopFuel: 25, climb: "L2" } }),
+    );
+    const erraticReports = [
+      mkReport({ team: 749, matchId: "2026joh_qm1", values: { autoFuel: 10, teleopFuel: 40, climb: "L2" } }),
+      mkReport({ team: 749, matchId: "2026joh_qm2", values: { autoFuel: 0, teleopFuel: 2, dead: "Yes" } }),
+    ];
+    const oneMatchWonder = [
+      mkReport({ team: 997, matchId: "2026joh_qm1", values: { autoFuel: 10, teleopFuel: 28, climb: "L3" } }),
+    ];
+
+    const summary = summarizeTeams([...consistentReports, ...erraticReports, ...oneMatchWonder], {
+      eventTeams: [
+        { number: 955, name: "CVR" },
+        { number: 749, name: "749" },
+        { number: 997, name: "Spartan" },
+        { number: 2471, name: "Mean Machine" }, // 0 matches, has TBA OPR
+      ],
+      eventData: {
+        key: "2026joh",
+        name: "Event",
+        updatedAt: 0,
+        matches: [],
+        teams: [],
+        webcasts: [],
+        officialOprs: { frc2471: 55.2 },
+        warnings: [],
+      },
+    });
+
+    const byTeam = new Map(summary.map((r) => [r.team, r]));
+    expect(byTeam.get(955)!.consistency).toBe(100);
+    expect(byTeam.get(749)!.consistency!).toBeLessThan(40);
+    expect(byTeam.get(997)!.consistency).toBeNull();
+
+    // 6 consistent matches should beat 1 slightly higher scoring match under balanced custom rating
+    const weights = RANK_PRESETS.balanced.weights;
+    expect(scoreTeam(byTeam.get(955)!, weights)!).toBeGreaterThan(scoreTeam(byTeam.get(997)!, weights)!);
+
+    // Dead % ascending puts 0% (955 & 997) BEFORE 50% (749), and keeps 0-match 2471 at the bottom
+    const ascDead = [...summary].sort((a, b) => compareTeams(a, b, "deadRate", true, weights));
+    expect(ascDead.map((r) => r.team)).toEqual([955, 997, 749, 2471]);
+
+    // OPR ascending/descending uses combined Local ?? TBA OPR and puts missing OPR teams at the bottom
+    const descOpr = [...summary].sort((a, b) => compareTeams(a, b, "opr", false, weights));
+    expect(descOpr[0].team).toBe(2471);
+    const ascOpr = [...summary].sort((a, b) => compareTeams(a, b, "opr", true, weights));
+    expect(ascOpr[0].team).toBe(2471);
+
+    // Pick order keeps #1, #2 in order, non-shortlisted below
+    const pickSorted = [...summary].sort((a, b) => compareTeams(a, b, "pickOrder", true, weights, [749, 955]));
+    expect(pickSorted.slice(0, 2).map((r) => r.team)).toEqual([749, 955]);
   });
 
   it("syncs lead absent marks through published schedules", () => {

@@ -131,6 +131,60 @@ export type Session = {
   nexusKeys: Record<string, string>;
   preferredMatchId?: string;
   teamFlags?: Record<number, "star" | "out">;
+  picklistByEvent?: Record<string, EventPicklist>;
+  analyticsWorkspace?: AnalyticsWorkspace;
+};
+
+export type EventPicklist = {
+  starred: number[];
+  out: number[];
+  picked: number[];
+};
+
+export type AnalyticsWorkspace = {
+  view: "teams" | "matchup" | "charts" | "reports";
+  reportMode: "all" | Mode;
+  chart: "fuel" | "consistency" | "bubble";
+  search: string;
+  scout: string;
+  eventKey: string;
+  reportSort: string;
+  sortBy: string;
+  sortAsc: boolean;
+  customRating: boolean;
+  preset: string;
+  weights: {
+    autoFuel: number;
+    teleopFuel: number;
+    climb: number;
+    opr: number;
+    defense: number;
+    consistency: number;
+    reliability: number;
+    pitBonus: number;
+  };
+  extraColumns: string[];
+  showRuledOut: boolean;
+  hidePicked: boolean;
+  onlyStarred: boolean;
+  minMatches: number;
+  maxDeadRate: number | "";
+  minClimb: number;
+  minConsistency: number;
+  pitFilters: {
+    trench: boolean;
+    bump: boolean;
+    sotm: boolean;
+    pass: boolean;
+    hasPit: boolean;
+    hasSubj: boolean;
+  };
+  fieldRules: {
+    fieldKey: string;
+    op: "contains" | "gte" | "lte" | "yes";
+    value: string;
+  }[];
+  matchupId: string;
 };
 
 export const initialSession = (): Session => ({
