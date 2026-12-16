@@ -55,6 +55,7 @@ export default function App() {
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [confirmDeleteLocal, setConfirmDeleteLocal] = useState(false);
   const source = useEvent(session, change, network);
 
   const sessionRef = useRef(session);
@@ -622,18 +623,20 @@ useEffect(() => {
           QuickScout <span>V3</span>
         </a>
         <nav aria-label="Main navigation">
-          {tabs.map((item) => (
-            <a
-              key={item.id}
-              href={`#${item.id}`}
-              aria-current={page === item.id ? "page" : undefined}
-            >
-              {item.label}
-              {item.id === "scouting" && session.draft && (
-                <i aria-label="Draft in progress" />
-              )}
-            </a>
-          ))}
+          {tabs
+            .filter((item) => item.id !== "lead" || isLead)
+            .map((item) => (
+              <a
+                key={item.id}
+                href={`#${item.id}`}
+                aria-current={page === item.id ? "page" : undefined}
+              >
+                {item.label}
+                {item.id === "scouting" && session.draft && (
+                  <i aria-label="Draft in progress" />
+                )}
+              </a>
+            ))}
         </nav>
       </header>
       <div className="app-main">
@@ -769,7 +772,16 @@ useEffect(() => {
                 onServerContact={() => setLastServerContact(Date.now())}
               />
             )}
-            {page === "opr" && <OPR session={session} change={change} />}
+            {page === "opr" && (
+              <OPR
+                session={session}
+                change={change}
+                isLead={isLead}
+                network={network}
+                onServerContact={() => setLastServerContact(Date.now())}
+                navigate={navigate}
+              />
+            )}
             {page === "leaderboard" && <Leaderboard session={session} />}
             {page === "pit-display" && (
               <PitDisplay session={session} change={change} network={network} />
@@ -798,9 +810,14 @@ useEffect(() => {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
-                variant="outline"
+                variant={confirmDeleteLocal ? "destructive" : "outline"}
                 disabled={!session.reports.length || saving || uploadBusy || downloadBusy}
                 onClick={async () => {
+                  if (!confirmDeleteLocal) {
+                    setConfirmDeleteLocal(true);
+                    return;
+                  }
+                  setConfirmDeleteLocal(false);
                   setUploadBusy(true);
                   const saved = await change((current) => ({
                     ...current,
@@ -812,9 +829,17 @@ useEffect(() => {
                   setUploadBusy(false);
                 }}
               >
-                                <X />
-                Delete local reports
+                <X />
+                {confirmDeleteLocal ? "Confirm delete local reports" : "Delete local reports"}
               </Button>
+              {confirmDeleteLocal && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setConfirmDeleteLocal(false)}
+                >
+                  Cancel
+                </Button>
+              )}
               <Button
                 variant="outline"
                 disabled={!session.reports.length || saving}

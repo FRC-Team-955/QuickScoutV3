@@ -221,7 +221,8 @@ export function download(name: string, text: string, type = "application/json") 
 }
 export function reportCsv(reports: Report[]) {
   const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-  const headers = ["Report ID", "Event", "Mode", "Match", "Team", "Scout", "Submitted at", "Values JSON"];
+  const valueKeys = [...new Set(reports.flatMap((report) => Object.keys(report.values)))].sort();
+  const headers = ["Report ID", "Event", "Mode", "Match", "Team", "Scout", "Submitted at", ...valueKeys];
   const rows = reports.map((report) => [
     report.id,
     report.eventKey ?? "demo",
@@ -230,7 +231,90 @@ export function reportCsv(reports: Report[]) {
     report.team,
     report.scoutName,
     new Date(report.submittedAt).toISOString(),
-    JSON.stringify(report.values),
+    ...valueKeys.map((key) => report.values[key] ?? ""),
   ]);
   return [headers, ...rows].map((row) => row.map(escape).join(",")).join("\r\n");
+}
+export function teamSummaryCsv(
+  rows: {
+    team: number;
+    name: string;
+    tbaRank: number | null;
+    tbaRecord: string;
+    localOpr: number | null;
+    tbaOpr: number | null;
+    matches: number;
+    auto: number;
+    teleop: number;
+    total: number;
+    last3Total: number;
+    climb: number;
+    maxClimb: number;
+    climbRate: number;
+    defense: number;
+    tippedRate: number;
+    deadRate: number;
+    pit: number;
+    subjective: number;
+    underTrench: boolean;
+    overBump: boolean;
+    pitShootOnMove: boolean;
+    pitPassFuel: boolean;
+    pitClimb: string;
+  }[],
+) {
+  const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+  const headers = [
+    "Team",
+    "Name",
+    "TBA Rank",
+    "Record",
+    "Local OPR",
+    "TBA OPR",
+    "Matches",
+    "Avg Auto",
+    "Avg Teleop",
+    "Avg Fuel",
+    "Last 3 Fuel",
+    "Avg Climb Level",
+    "Max Climb",
+    "Climb %",
+    "Defense",
+    "Tipped %",
+    "Dead %",
+    "Pit Reports",
+    "Subj Reports",
+    "Pit Climb",
+    "Under Trench",
+    "Over Bump",
+    "Shoot on Move",
+    "Pass Fuel",
+  ];
+  const csvRows = rows.map((row) => [
+    row.team,
+    row.name,
+    row.tbaRank ?? "",
+    row.tbaRecord,
+    row.localOpr !== null ? row.localOpr.toFixed(2) : "",
+    row.tbaOpr !== null ? row.tbaOpr.toFixed(2) : "",
+    row.matches,
+    row.auto.toFixed(1),
+    row.teleop.toFixed(1),
+    row.total.toFixed(1),
+    row.last3Total.toFixed(1),
+    row.climb.toFixed(1),
+    row.maxClimb,
+    row.climbRate.toFixed(0),
+    row.defense.toFixed(1),
+    row.tippedRate.toFixed(0),
+    row.deadRate.toFixed(0),
+    row.pit,
+    row.subjective,
+    row.pitClimb,
+    row.underTrench ? "Yes" : "No",
+    row.overBump ? "Yes" : "No",
+    row.pitShootOnMove ? "Yes" : "No",
+    row.pitPassFuel ? "Yes" : "No",
+  ]);
+  return [headers, ...csvRows].map((row) => row.map(escape).join(",")).join("\r\n");
 }

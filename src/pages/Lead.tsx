@@ -4,7 +4,7 @@ import { Check, CloudDownload, Play, ScanLine, Share2, Square, Upload, Radio } f
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { eventReports } from "@/lib/analytics";
+import { eventReports, summarizeTeams } from "@/lib/analytics";
 import { matchLabel } from "@/lib/tba";
 import { mergeScannedReports, parseReports } from "@/lib/transfer";
 import { applyEvent, applyPublishedSchedule, matchMatchesQueue, type Session } from "@/lib/model";
@@ -52,6 +52,12 @@ export default function Lead({
     numbers.every((number) => Number.isInteger(number) && number > 0) &&
     new Set(numbers).size === 6;
   const reports = eventReports(session.reports, session.eventKey);
+  const eventStats = summarizeTeams(reports, {
+    eventTeams: session.events[session.eventKey]?.teams,
+    schedule: session.schedule,
+  });
+  const lowObjectiveTeams = eventStats.filter((row) => row.matches < 2).map((row) => row.team);
+  const missingPitTeams = eventStats.filter((row) => row.pit === 0).map((row) => row.team);
   const activeMatchObj = session.activeMatch
     ? session.schedule.find((item) => item.id === session.activeMatch!.matchId)
     : undefined;
@@ -391,6 +397,20 @@ export default function Lead({
               ))}
             </select>
           </label>
+          {eventStats.length > 0 && (
+            <div className="report space-y-1 text-xs text-muted-foreground">
+              <p>
+                <strong className="text-foreground">&lt;2 objective matches ({lowObjectiveTeams.length}):</strong>{" "}
+                {lowObjectiveTeams.length ? lowObjectiveTeams.slice(0, 18).join(", ") : "None"}
+                {lowObjectiveTeams.length > 18 ? ` +${lowObjectiveTeams.length - 18} more` : ""}
+              </p>
+              <p>
+                <strong className="text-foreground">Missing pit ({missingPitTeams.length}):</strong>{" "}
+                {missingPitTeams.length ? missingPitTeams.slice(0, 18).join(", ") : "None"}
+                {missingPitTeams.length > 18 ? ` +${missingPitTeams.length - 18} more` : ""}
+              </p>
+            </div>
+          )}
           <div className="queue-list">
             {session.schedule.map((match) => (
               <div
@@ -539,14 +559,6 @@ export default function Lead({
                 Start match ({session.queue.filter(([, , m]) => m === session.queue[0]?.[2]).length} scouts)
               </Button>
             )}
-            <Button
-              variant="outline"
-              disabled={!network || saving || queueBusy || !session.schedule.length}
-              onClick={() => void syncPublishedSchedule(session)}
-            >
-              <Share2 size={15} />
-              Publish schedule
-            </Button>
           </div>
           {queueMessage && (
             <p role="status" className="notice">

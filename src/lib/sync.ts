@@ -151,6 +151,7 @@ export function buildPublishedSchedule(session: Session): PublishedSchedule {
     matches: session.schedule,
     teams: event?.teams ?? [],
     updatedAt: event?.updatedAt || Date.now(),
+    absent: session.absent,
   };
   if (session.preferredMatchId) schedule.preferredMatchId = session.preferredMatchId;
   const plan = session.offlinePlans?.[session.eventKey];
@@ -168,6 +169,18 @@ function serializeScheduleState(schedule: PublishedSchedule): Record<string, unk
   };
   if (schedule.preferredMatchId) out.preferredMatchId = schedule.preferredMatchId;
   if (schedule.offlinePlan) out.offlinePlan = schedule.offlinePlan;
+  if (schedule.absent !== undefined) out.absent = schedule.absent;
+  return out;
+}
+
+function parseAbsentMap(value: unknown): Record<string, number[]> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, number[]> = {};
+  for (const [matchId, teams] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(teams)) continue;
+    const cleaned = teams.map(Number).filter((team) => Number.isInteger(team) && team > 0);
+    if (cleaned.length) out[matchId] = cleaned;
+  }
   return out;
 }
 
@@ -212,6 +225,7 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
         preferredMatchId: typeof s.preferredMatchId === "string" ? s.preferredMatchId : undefined,
         updatedAt: Number(s.updatedAt ?? 0),
         offlinePlan: parseOfflinePlan(s.offlinePlan),
+        absent: parseAbsentMap(s.absent),
       };
     }
   }
@@ -389,6 +403,28 @@ export async function publishSharedSchedule(session: Session) {
         { merge: true },
       );
       return { ...parsed, scheduleState: published, queue: nextQueue };
+    }),
+  );
+}
+
+export async function publishAbsentMarks(session: Session, absent: Record<string, number[]>) {
+  return withTimeout(
+    runTransaction(db, async (transaction) => {
+      const ref = doc(db, "queue", "test");
+      const snapshot = await transaction.get(ref);
+      const parsed = parseQueueDoc(snapshot.data());
+      const baseSchedule = parsed.scheduleState ?? buildPublishedSchedule(session);
+      const nextScheduleState: PublishedSchedule = {
+        ...baseSchedule,
+        absent,
+        updatedAt: Date.now(),
+      };
+      transaction.set(
+        ref,
+        { scheduleState: serializeScheduleState(nextScheduleState) },
+        { merge: true },
+      );
+      return { ...parsed, scheduleState: nextScheduleState };
     }),
   );
 }

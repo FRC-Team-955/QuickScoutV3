@@ -17,6 +17,13 @@ export type Match = {
   blueBreakdown?: Record<string, unknown>;
   manual?: boolean;
 };
+export type TeamRankInfo = {
+  rank: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  rp?: number;
+};
 export type EventData = {
   key: string;
   name: string;
@@ -25,6 +32,9 @@ export type EventData = {
   teams: { number: number; name: string }[];
   webcasts: { type: string; channel: string; file?: string }[];
   officialOprs: Record<string, number>;
+  officialDprs?: Record<string, number>;
+  officialCcwms?: Record<string, number>;
+  rankings?: Record<string, TeamRankInfo>;
   warnings: string[];
 };
 export type Draft = {
@@ -75,6 +85,7 @@ export type PublishedSchedule = {
   preferredMatchId?: string;
   updatedAt: number;
   offlinePlan?: OfflinePlan;
+  absent?: Record<string, number[]>;
 };
 export type CollectionMode = {
   offline: boolean;
@@ -107,6 +118,7 @@ export type Session = {
   nexus: Record<string, NexusStatus>;
   nexusKeys: Record<string, string>;
   preferredMatchId?: string;
+  teamFlags?: Record<number, "star" | "out">;
 };
 
 export const initialSession = (): Session => ({
@@ -216,6 +228,9 @@ export function applyPublishedSchedule(session: Session, published: PublishedSch
     teams: published.teams.length ? published.teams : (existingEvent?.teams ?? []),
     webcasts: existingEvent?.webcasts ?? [],
     officialOprs: existingEvent?.officialOprs ?? {},
+    officialDprs: existingEvent?.officialDprs ?? {},
+    officialCcwms: existingEvent?.officialCcwms ?? {},
+    rankings: existingEvent?.rankings ?? {},
     warnings: existingEvent?.warnings ?? [],
   };
   return {
@@ -225,6 +240,7 @@ export function applyPublishedSchedule(session: Session, published: PublishedSch
       : session.offlinePlans,
     eventKey: published.eventKey,
     schedule: mergedMatches,
+    absent: published.absent !== undefined ? published.absent : session.absent,
     preferredMatchId: mergedMatches.some((match) => match.id === published.preferredMatchId)
       ? published.preferredMatchId
       : undefined,

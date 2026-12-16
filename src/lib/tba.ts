@@ -65,12 +65,34 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
     if (!response.ok) throw new Error(`TBA returned ${response.status}. Cached data is unchanged.`);
     return response.json() as Promise<T>;
   }
-  const [event, rawMatches, teams, oprs] = await Promise.all([
+  type TbaOprs = { oprs?: Record<string, number>; dprs?: Record<string, number>; ccwms?: Record<string, number> };
+  type TbaRankings = {
+    rankings?: {
+      team_key: string;
+      rank: number;
+      record?: { wins: number; losses: number; ties: number };
+      sort_orders?: number[];
+    }[];
+  };
+  const [event, rawMatches, teams, oprs, rankings] = await Promise.all([
     get<{ name: string; webcasts?: EventData["webcasts"] }>(""),
     get<TbaMatch[]>("/matches"),
     get<{ team_number: number; nickname?: string }[]>("/teams/simple"),
-    get<{ oprs: Record<string, number> }>("/oprs").catch(() => null),
+    get<TbaOprs>("/oprs").catch(() => null),
+    get<TbaRankings>("/rankings").catch(() => null),
   ]);
+  const rankingMap = Object.fromEntries(
+    (rankings?.rankings ?? []).map((row) => [
+      row.team_key,
+      {
+        rank: row.rank,
+        wins: row.record?.wins ?? 0,
+        losses: row.record?.losses ?? 0,
+        ties: row.record?.ties ?? 0,
+        rp: row.sort_orders?.[0],
+      },
+    ]),
+  );
   return {
     key,
     name: event.name,
@@ -81,6 +103,9 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
       .sort((a, b) => a.number - b.number),
     webcasts: event.webcasts ?? [],
     officialOprs: oprs?.oprs ?? {},
+    officialDprs: oprs?.dprs ?? {},
+    officialCcwms: oprs?.ccwms ?? {},
+    rankings: rankingMap,
     warnings: oprs ? [] : ["Official OPR is unavailable."],
   };
 }

@@ -18,7 +18,6 @@ const choice = (key: string, label: string, section: string, options: string[]):
 // V2's match prompts, kept separately from rendering and persistence.
 export const matchFields: Record<Exclude<Mode, "pit">, Field[]> = {
   objective: [
-    text("teamNumberNotes", "Team / station notes", "Setup"),
     { key: "autoFuel", label: "Autonomous fuel", section: "Autonomous", type: "count" },
     choice("autoClimb", "Auto climb", "Autonomous", ["No", "Yes"]),
     text("autonomousNotes", "Autonomous notes", "Autonomous"),
