@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "No",
+  "climbNone": "Ninguno",
   "sizeConstraints": "Restricciones de tamaño",
   "underTrenchHeight": "Debajo de la altura de la zanja (22.25\")",
   "overBump": "Sobre el bache",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "¿Otras observaciones de la exploración de foso?",
   "yes": "Sí",
   "no": "No",
-  "selectOption": "Selecciona una opción"
+  "selectOption": "Selecciona una opción",
+  "removeAuto": "Eliminar rutina autónoma",
+  "saveChanges": "Guardar cambios",
+  "saveForUpload": "Guardar para subir",
+  "savedOnDevice": "Guardado en este dispositivo",
+  "saving": "Guardando…"
 }

@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "Não",
+  "climbNone": "Nenhum",
   "sizeConstraints": "Restrições de Tamanho",
   "underTrenchHeight": "Abaixo da altura da vala (22.25\")",
   "overBump": "Sobre a saliência",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "Outras observações do scouting de pit?",
   "yes": "Sim",
   "no": "Não",
-  "selectOption": "Selecione uma opção"
+  "selectOption": "Selecione uma opção",
+  "removeAuto": "Remover autônomo",
+  "saveChanges": "Salvar alterações",
+  "saveForUpload": "Salvar para enviar",
+  "savedOnDevice": "Salvo neste dispositivo",
+  "saving": "Salvando…"
 }

@@ -1,4 +1,5 @@
 import { initialSession, type Session } from "./model";
+import { normalizeQueue } from "./sync";
 
 const opened = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("quickscout-v3", 1);
@@ -20,7 +21,8 @@ export async function changeSession(change: (current: Session) => Session): Prom
       try {
         // Additive defaults keep the first prototype's reports and draft intact.
         const stored = request.result;
-        next = change(stored ? { ...initialSession(), ...stored } : initialSession());
+        const base = stored ? { ...initialSession(), ...stored } : initialSession();
+        next = change({ ...base, queue: normalizeQueue(base.queue) });
         store.put(next, "current");
       } catch (error) {
         transaction.abort();

@@ -13,10 +13,7 @@ export default function Leaderboard({ session }: { session: Session }) {
   return (
     <div className="space-y-5">
       <div className="page-heading">
-        <div>
-          <h2>Scout leaderboard</h2>
-          <p>Counts saved and imported reports. Pending reports count here too.</p>
-        </div>
+        <h2>Scout leaderboard</h2>
       </div>
       <div className="filter-bar">
         <label>

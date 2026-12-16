@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "不行",
+  "climbNone": "无",
   "sizeConstraints": "尺寸限制",
   "underTrenchHeight": "低于壕沟高度 (22.25\")",
   "overBump": "越过颠簸",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "坑位侦察的任何其他观察?",
   "yes": "是",
   "no": "否",
-  "selectOption": "选择一个选项"
+  "selectOption": "选择一个选项",
+  "removeAuto": "删除自动程序",
+  "saveChanges": "保存更改",
+  "saveForUpload": "保存后上传",
+  "savedOnDevice": "已保存在此设备上",
+  "saving": "正在保存…"
 }

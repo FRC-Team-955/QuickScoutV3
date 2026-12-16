@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "Hayır",
+  "climbNone": "Yok",
   "sizeConstraints": "Boyut Kısıtlamaları",
   "underTrenchHeight": "Hendek yüksekliğinin altında (22.25\")",
   "overBump": "Çıkıntının üzerinde",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "Pit keşfinden başka gözlemler?",
   "yes": "Evet",
   "no": "Hayır",
-  "selectOption": "Bir seçenek seçin"
+  "selectOption": "Bir seçenek seçin",
+  "removeAuto": "Otonomu kaldır",
+  "saveChanges": "Değişiklikleri kaydet",
+  "saveForUpload": "Yüklemek için kaydet",
+  "savedOnDevice": "Bu cihaza kaydedildi",
+  "saving": "Kaydediliyor…"
 }

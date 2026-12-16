@@ -24,6 +24,12 @@ export const matchLabel = (match: Match) => match.label ?? `Qual ${match.number}
 export const played = (match: Match) => (match.redScore ?? -1) >= 0 && (match.blueScore ?? -1) >= 0;
 export const teamNumber = (key: string) => Number(key.replace(/^frc/, ""));
 
+export function compareMatches(a: Match, b: Match) {
+  return order.indexOf(a.level ?? "qm") - order.indexOf(b.level ?? "qm")
+    || ((a.level ?? "qm") === "qm" ? a.number - b.number
+      : (a.setNumber ?? 0) - (b.setNumber ?? 0) || a.number - b.number);
+}
+
 export function normalizeMatches(matches: TbaMatch[]): Match[] {
   return matches
     .map((match) => ({
@@ -34,7 +40,7 @@ export function normalizeMatches(matches: TbaMatch[]): Match[] {
       label:
         match.comp_level === "qm"
           ? `Qual ${match.match_number}`
-          : `${levels[match.comp_level] ?? match.comp_level} ${match.set_number} · ${match.match_number}`,
+          : `${levels[match.comp_level] ?? match.comp_level} ${match.set_number}-${match.match_number}`,
       teams: [...match.alliances.red.team_keys, ...match.alliances.blue.team_keys].map(teamNumber),
       redTeams: match.alliances.red.team_keys.map(teamNumber),
       blueTeams: match.alliances.blue.team_keys.map(teamNumber),
@@ -45,12 +51,7 @@ export function normalizeMatches(matches: TbaMatch[]): Match[] {
       redBreakdown: match.score_breakdown?.red,
       blueBreakdown: match.score_breakdown?.blue,
     }))
-    .sort(
-      (a, b) =>
-        order.indexOf(a.level!) - order.indexOf(b.level!) ||
-        a.setNumber! - b.setNumber! ||
-        a.number - b.number,
-    );
+    .sort(compareMatches);
 }
 
 export async function fetchEvent(key: string, signal: AbortSignal): Promise<EventData> {
@@ -65,12 +66,34 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
     if (!response.ok) throw new Error(`TBA returned ${response.status}. Cached data is unchanged.`);
     return response.json() as Promise<T>;
   }
-  const [event, rawMatches, teams, oprs] = await Promise.all([
+  type TbaOprs = { oprs?: Record<string, number>; dprs?: Record<string, number>; ccwms?: Record<string, number> };
+  type TbaRankings = {
+    rankings?: {
+      team_key: string;
+      rank: number;
+      record?: { wins: number; losses: number; ties: number };
+      sort_orders?: number[];
+    }[];
+  };
+  const [event, rawMatches, teams, oprs, rankings] = await Promise.all([
     get<{ name: string; webcasts?: EventData["webcasts"] }>(""),
     get<TbaMatch[]>("/matches"),
     get<{ team_number: number; nickname?: string }[]>("/teams/simple"),
-    get<{ oprs: Record<string, number> }>("/oprs").catch(() => null),
+    get<TbaOprs>("/oprs").catch(() => null),
+    get<TbaRankings>("/rankings").catch(() => null),
   ]);
+  const rankingMap = Object.fromEntries(
+    (rankings?.rankings ?? []).map((row) => [
+      row.team_key,
+      {
+        rank: row.rank,
+        wins: row.record?.wins ?? 0,
+        losses: row.record?.losses ?? 0,
+        ties: row.record?.ties ?? 0,
+        rp: row.sort_orders?.[0],
+      },
+    ]),
+  );
   return {
     key,
     name: event.name,
@@ -81,6 +104,9 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
       .sort((a, b) => a.number - b.number),
     webcasts: event.webcasts ?? [],
     officialOprs: oprs?.oprs ?? {},
+    officialDprs: oprs?.dprs ?? {},
+    officialCcwms: oprs?.ccwms ?? {},
+    rankings: rankingMap,
     warnings: oprs ? [] : ["Official OPR is unavailable."],
   };
 }
@@ -89,10 +115,23 @@ export async function fetchEvent(key: string, signal: AbortSignal): Promise<Even
 export function buildStreamUrl(webcast?: EventData["webcasts"][number]): string | null {
   if (!webcast) return null;
   if (webcast.type === "youtube")
-    return `https://www.youtube.com/embed/${encodeURIComponent(webcast.channel)}`;
+    return `https://www.youtube.com/embed/${encodeURIComponent(webcast.channel)}?autoplay=1&mute=1&playsinline=1`;
   if (webcast.type === "twitch")
     return `https://player.twitch.tv/?channel=${encodeURIComponent(webcast.channel)}&parent=${encodeURIComponent(window.location.hostname)}`;
   if (webcast.type === "livestream")
     return `https://livestream.com/events/${encodeURIComponent(webcast.file ?? webcast.channel)}`;
   return null;
+}
+
+
+export function youtubeVideoId(value: string): string | null {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:") return null;
+    const host = url.hostname.replace(/^www\./, "");
+    const id = host === "youtu.be" ? url.pathname.slice(1)
+      : ["youtube.com", "m.youtube.com"].includes(host)
+        ? url.searchParams.get("v") ?? url.pathname.match(/^\/(?:live|embed)\/([^/]+)$/)?.[1] : null;
+    return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+  } catch { return null; }
 }

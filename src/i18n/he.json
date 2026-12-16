@@ -25,7 +25,7 @@
   "climbL1": "L1",
   "climbL2": "L2",
   "climbL3": "L3",
-  "climbNone": "לא",
+  "climbNone": "ללא",
   "sizeConstraints": "אילוצי גודל",
   "underTrenchHeight": "מתחת לגובה התעלה (22.25\")",
   "overBump": "מעל הבליטה",
@@ -75,5 +75,10 @@
   "additionalNotesPlaceholder": "כל הערה אחרת מהערכת pit?",
   "yes": "כן",
   "no": "לא",
-  "selectOption": "בחר אפשרות"
+  "selectOption": "בחר אפשרות",
+  "removeAuto": "הסרת אוטונומי",
+  "saveChanges": "שמירת שינויים",
+  "saveForUpload": "שמירה להעלאה",
+  "savedOnDevice": "נשמר במכשיר זה",
+  "saving": "שומר…"
 }

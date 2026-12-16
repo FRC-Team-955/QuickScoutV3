@@ -12,17 +12,22 @@ export default function ReportForm({
   draft,
   update,
   language,
+  removeAuto,
 }: {
   draft: Draft;
   update: (key: string, value: ValueUpdate) => void;
   language: string;
+  removeAuto: (index: number) => void;
 }) {
   const pit = draft.mode === "pit";
   const fields = draft.mode === "pit" ? pitFields : matchFields[draft.mode];
   const t = (label: string) => (pit ? translate(label, language) : label);
   function renderField(field: Field, prefix = "") {
     const key = prefix + field.key;
-    const value = draft.values[key] ?? (field.type === "count" ? 0 : "");
+    if (field.key === "starting-locations-other-text"
+      && draft.values[prefix + "starting-locations"] !== "Other") return null;
+    const raw = draft.values[key] ?? (field.type === "count" ? 0 : "");
+    const value = pit && raw === "Nah" ? "None" : raw;
     return (
       <div key={key} className="space-y-2 min-w-0">
         <Label htmlFor={key}>{t(field.label)}</Label>
@@ -94,14 +99,17 @@ export default function ReportForm({
           <Textarea
             id={key}
             value={value}
-            placeholder={t(field.placeholder ?? "")}
+            placeholder={field.placeholder === field.label ? "" : t(field.placeholder ?? "")}
             onChange={(event) => update(key, event.target.value)}
           />
         ) : (
           <Input
             id={key}
+            type={field.type === "number" && (value === "" || Number.isFinite(Number(value))) ? "number" : "text"}
+            min={field.type === "number" ? 0 : undefined}
+            inputMode={field.type === "number" ? "decimal" : undefined}
             value={value}
-            placeholder={t(field.placeholder ?? "")}
+            placeholder={field.placeholder === field.label ? "" : t(field.placeholder ?? "")}
             onChange={(event) => update(key, event.target.value)}
           />
         )}
@@ -114,6 +122,19 @@ export default function ReportForm({
   const autoCount = Number(draft.values.autoCount ?? 0);
   return (
     <div className="space-y-6" dir={pit && language === "he" ? "rtl" : "ltr"}>
+      {draft.mode === "subjective" ? <>
+        <section className="form-section">
+          <div className="form-grid">
+            {["strengths", "weaknesses", "robotReliability", "allyCooperation", "teamFocus", "autonomousEffectiveness", "climbLevel", "canQuicklyScore"].map(key => renderField(fields.find(field => field.key === key)!))}
+          </div>
+        </section>
+        <details className="plain-section">
+          <summary>More observations</summary>
+          <div className="form-grid">
+            {fields.filter(field => !["strengths", "weaknesses", "robotReliability", "allyCooperation", "teamFocus", "autonomousEffectiveness", "climbLevel", "canQuicklyScore"].includes(field.key)).map(field => renderField(field))}
+          </div>
+        </details>
+      </> : <>
       {sections.map((section, index) => (
         <section key={section} className="form-section">
           <div className="section-heading">
@@ -125,11 +146,12 @@ export default function ReportForm({
           </div>
         </section>
       ))}
+      </>}
       {pit && (
         <section className="form-section space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h3>
-              {t("Autos")} · {autoCount}
+              {t("Autos")} ({autoCount})
             </h3>
             <Button
               variant="outline"
@@ -144,6 +166,7 @@ export default function ReportForm({
               <summary>
                 {t("Autos")} {index + 1}
               </summary>
+              <Button variant="ghost" className="mt-2" onClick={() => removeAuto(index + 1)}>{t("removeAuto")}</Button>
               <div className="form-grid mt-4">
                 {fields
                   .filter((field) => field.section === "Autos")

@@ -1,13 +1,14 @@
+import { showSuccess } from "@/components/SuccessFeedback";
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Check, Play, ShieldCheck, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ReportForm, { type ValueUpdate } from "@/components/ReportForm";
-import Todo from "@/components/Todo";
-import { suggestTeam, submitDraft, type Mode, type Session } from "@/lib/model";
+import { applyPublishedSchedule, assignQueueSlots, removePitAuto, formatPersonName, pickOfflineMatch, stationLabel, suggestTeam, submitDraft, matchMatchesQueue, type Mode, type QueueMode, type Session } from "@/lib/model";
+import { endQueuedMatch, joinSharedQueue, leaveSharedQueue, registerOfflineStation, startQueuedMatch, updateQueueSubjectivePreference } from "@/lib/sync";
 import { matchLabel, played } from "@/lib/tba";
-import { languages } from "@/lib/translations";
+import { languages, translate } from "@/lib/translations";
 import type { ChangeSession } from "@/lib/use-session";
 
 export default function Scouting({
@@ -16,38 +17,89 @@ export default function Scouting({
   saving,
   pit = false,
   user,
+  isLead = false,
+  network,
+  onServerContact,
 }: {
   session: Session;
   change: ChangeSession;
   saving: boolean;
   pit?: boolean;
   user: string;
+  isLead?: boolean;
+  network: boolean;
+  onServerContact?: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>("objective");
-  const [matchId, setMatchId] = useState(
-    session.preferredMatchId ??
-      session.schedule.find((match) => !played(match))?.id ??
-      session.schedule[0]?.id ??
-      "",
-  );
+  const [mode, setMode] = useState<Exclude<Mode, "pit">>(session.preferredMode ?? "objective");
+  const initialOfflinePick = pickOfflineMatch(session, session.preferredMode ?? "objective", user);
+  const [matchId, setMatchId] = useState(initialOfflinePick.match?.id ?? "");
+  const [manualMatchPicked, setManualMatchPicked] = useState(false);
   const [team, setTeam] = useState("");
   const [override, setOverride] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualTeamInput, setManualTeamInput] = useState("");
   const [cancel, setCancel] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState("");
   const [values, setValues] = useState(session.draft?.values ?? {});
   const draft = session.draft;
+  const t = (key: string) => translate(key, session.language);
+  const onlineQueueMode = !pit && network && !session.offline;
+  const offlinePlan = session.offlinePlans?.[session.eventKey];
+  const plannedStation = offlinePlan?.assignments[user];
+  useEffect(() => {
+    if (pit || isLead || !network || !offlinePlan || plannedStation || !session.name.trim()) return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function register() {
+      try {
+        const published = await registerOfflineStation(session, user);
+        if (cancelled) return;
+        const saved = await change((current) => current.eventKey === published.eventKey
+          ? applyPublishedSchedule(current, published) : current);
+        if (!saved) throw new Error("Could not save your fallback station locally.");
+        if (!cancelled) setQueueError("");
+      } catch (error) {
+        if (cancelled) return;
+        setQueueError(error instanceof Error ? error.message : String(error));
+        if ((error as { code?: string }).code !== "permission-denied")
+          retry = setTimeout(() => void register(), 30000);
+      }
+    }
+    void register();
+    return () => { cancelled = true; clearTimeout(retry); };
+  }, [pit, isLead, network, user, session.eventKey, session.name, session.allowSubjective, offlinePlan?.id, !!plannedStation, change]);
+  useEffect(() => {
+    if (session.preferredMode) setMode(session.preferredMode);
+  }, [session.preferredMode]);
+  useEffect(() => {
+    if (!pit && !onlineQueueMode && plannedStation) setMode(plannedStation.mode);
+  }, [pit, onlineQueueMode, session.eventKey, plannedStation?.mode, plannedStation?.station]);
   useEffect(() => {
     setValues(draft?.values ?? {});
     setCancel(false);
+    if (!draft) setManualMatchPicked(false);
   }, [draft?.id]);
   useEffect(() => {
-    if (session.preferredMatchId) setMatchId(session.preferredMatchId);
-  }, [session.preferredMatchId]);
+    if (pit || onlineQueueMode || manualMatchPicked) return;
+    const picked = pickOfflineMatch(session, mode, user).match?.id ?? "";
+    if (picked && picked !== matchId) {
+      setMatchId(picked);
+      setOverride("");
+    }
+  }, [pit, onlineQueueMode, manualMatchPicked, session.eventKey, session.schedule, session.reports, session.preferredMatchId, mode, user]);
   useEffect(() => {
-    if (!session.schedule.some((match) => match.id === matchId))
-      setMatchId(session.schedule[0]?.id ?? "");
-    setOverride("");
-  }, [session.eventKey, session.schedule, matchId]);
+    if (session.preferredMatchId && onlineQueueMode) {
+      setMatchId(session.preferredMatchId);
+      setOverride("");
+    }
+  }, [session.preferredMatchId, onlineQueueMode]);
+  useEffect(() => {
+    if (!session.schedule.some((match) => match.id === matchId)) {
+      setMatchId(pickOfflineMatch(session, mode, user).match?.id ?? session.schedule[0]?.id ?? "");
+      setOverride("");
+    }
+  }, [session.eventKey, session.schedule, matchId, mode, user]);
 
   function update(key: string, value: ValueUpdate) {
     setValues((current) => ({
@@ -72,8 +124,143 @@ export default function Scouting({
         : current,
     );
   }
+  async function applyQueueResult(result: {
+    queue: Session["queue"];
+    activeMatch: Session["activeMatch"];
+    scheduleState: Parameters<typeof applyPublishedSchedule>[1] | null;
+  }) {
+    onServerContact?.();
+    await change((current) => {
+      if (current.offline) return current;
+      const withSchedule = result.scheduleState
+        ? applyPublishedSchedule(current, result.scheduleState)
+        : current;
+      return {
+        ...withSchedule,
+        queue: result.queue,
+        activeMatch: result.activeMatch,
+        lastSync: Date.now(),
+      };
+    });
+  }
+
+  async function handleJoinQueue() {
+    if (queueBusy || !onlineQueueMode) return;
+    setQueueError("");
+    if (!session.name.trim()) {
+      setQueueError("A scout name is required.");
+      return;
+    }
+    setQueueBusy(true);
+    try {
+      const result = await joinSharedQueue(session, user, !!session.allowSubjective);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleToggleSubjective(nextAllow: boolean) {
+    setQueueError("");
+    await change((current) => ({ ...current, allowSubjective: nextAllow }));
+    if (!onlineQueueMode || !myQueueEntry || queueBusy) return;
+    setQueueBusy(true);
+    try {
+      const result = await updateQueueSubjectivePreference(session, user, nextAllow);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeaveQueue() {
+    if (queueBusy || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await leaveSharedQueue(session, user);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeadStartMatch() {
+    if (queueBusy || !isLead || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await startQueuedMatch({
+        session,
+        leadUid: user,
+        leadName: session.name.trim() || "Lead",
+      });
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function handleLeadEndMatch() {
+    if (queueBusy || !isLead || !onlineQueueMode) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      const result = await endQueuedMatch(session);
+      await applyQueueResult(result);
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  function startManualDraft() {
+    setQueueError("");
+    const chosenTeam =
+      override === "custom" || !match?.teams.length
+        ? Number(manualTeamInput)
+        : Number(override);
+    if (!session.name.trim()) {
+      setQueueError("A scout name is required.");
+      return;
+    }
+    if (!Number.isInteger(chosenTeam) || chosenTeam < 1) {
+      setQueueError("Choose or enter a valid team number.");
+      return;
+    }
+    const targetMatchId = match?.id ?? (matchId || null);
+    void change((current) => {
+      if (current.draft) return current;
+      return {
+        ...current,
+        draft: {
+          id: crypto.randomUUID(),
+          mode,
+          eventKey: current.eventKey,
+          matchId: targetMatchId,
+          team: chosenTeam,
+          ownerUid: user,
+          values: {},
+        },
+      };
+    }).then((saved) => {
+      if (saved && myQueueEntry && onlineQueueMode) {
+        void handleLeaveQueue();
+      }
+    });
+  }
+
   function ready(selectedTeam = team) {
-    setSubmitted(false);
+    setQueueError("");
     void change((current) => {
       if (current.draft) return current;
       const match = current.schedule.find((match) => match.id === matchId);
@@ -82,7 +269,7 @@ export default function Scouting({
         : override
           ? Number(override)
           : match
-            ? suggestTeam(current, match, mode)
+            ? suggestTeam(current, match, mode, user, !onlineQueueMode)
             : null;
       if (
         !current.name.trim() ||
@@ -108,13 +295,16 @@ export default function Scouting({
     });
   }
 
-  if (draft)
+  if (draft) {
+    const editingReport = session.reports.find((report) => report.id === draft.id);
+    const isEditing = !!editingReport;
+    const returnHash = draft.returnTo;
     return (
       <div className="space-y-5">
         <div className="scout-banner">
           <div>
             <p className="eyebrow">
-              {draft.mode} ·{" "}
+              {isEditing ? `Editing ${formatPersonName(editingReport.scoutName)} (${draft.mode}), ` : `${draft.mode}, `}
               {draft.matchId
                 ? matchLabel(
                     session.schedule.find(
@@ -129,12 +319,12 @@ export default function Scouting({
                 : "Pit interview"}
             </p>
             <h2>
-              Scout Team <span>{draft.team}</span>
+              {draft.mode === "pit" ? t("pitScoutingTeam").replace("{{team}}", String(draft.team)) : <>{isEditing ? "Edit" : "Scout"} Team <span>{draft.team}</span></>}
             </h2>
           </div>
           <span className="save-badge">
             <ShieldCheck size={16} />
-            {saving ? "Saving…" : "Draft saved locally"}
+            {draft.mode === "pit" ? t(saving ? "saving" : "savedOnDevice") : saving ? "Saving…" : isEditing ? "Editing saved report" : "Draft saved locally"}
           </span>
         </div>
         {(draft.eventKey ?? "demo") !== session.eventKey && (
@@ -145,9 +335,56 @@ export default function Scouting({
         )}
         <Card>
           <CardContent className="pt-6">
+            {isEditing && (
+              <div className="form-grid mb-6 pb-6 border-b border-border">
+                <label className="block space-y-2">
+                  Team number
+                  <Input
+                    type="number"
+                    min={1}
+                    value={draft.team}
+                    onChange={(event) => {
+                      const nextTeam = Number(event.target.value);
+                      if (!Number.isInteger(nextTeam) || nextTeam < 1) return;
+                      void change((current) =>
+                        current.draft?.id === draft.id
+                          ? { ...current, draft: { ...current.draft, team: nextTeam } }
+                          : current,
+                      );
+                    }}
+                  />
+                </label>
+                {draft.mode !== "pit" && (
+                  <label className="block space-y-2">
+                    Match
+                    <select
+                      className="field"
+                      value={draft.matchId ?? ""}
+                      onChange={(event) => {
+                        const nextMatchId = event.target.value || null;
+                        void change((current) =>
+                          current.draft?.id === draft.id
+                            ? { ...current, draft: { ...current.draft, matchId: nextMatchId } }
+                            : current,
+                        );
+                      }}
+                    >
+                      {!session.schedule.some((m) => m.id === draft.matchId) && draft.matchId && (
+                        <option value={draft.matchId}>{draft.matchId}</option>
+                      )}
+                      {session.schedule.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {matchLabel(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
             {draft.mode === "pit" && (
               <label className="block mb-6 max-w-xs">
-                Language
+                {t("language")}
                 <select
                   className="field mt-2"
                   value={session.language}
@@ -168,8 +405,15 @@ export default function Scouting({
               draft={{ ...draft, values }}
               update={update}
               language={session.language}
+              removeAuto={(index) => {
+                const next = removePitAuto(values, index);
+                setValues(next);
+                void change(current => current.draft?.id === draft.id
+                  ? { ...current, draft: { ...current.draft, values: next } } : current);
+              }}
             />
             <div className="form-actions">
+              <span className="draft-footer">{draft.mode === "pit" ? t(saving ? "saving" : "savedOnDevice") : saving ? "Saving…" : "Draft saved on this device"}</span>
               <Button
                 size="lg"
                 disabled={saving}
@@ -180,14 +424,23 @@ export default function Scouting({
                     return submitDraft({
                       ...current,
                       draft: { ...current.draft, values },
-                    });
+                    }, Date.now(), session.name);
                   }).then((saved) => {
-                    if (saved) setSubmitted(true);
+                    if (saved) {
+                      if (!isEditing) showSuccess(draft.mode === "pit" ? t("savedOnDevice") : "Report saved on this device");
+                      if (returnHash) {
+                        window.location.hash = returnHash;
+                      }
+                    }
                   });
                 }}
               >
                 <Check />
-                Save report for upload
+                {draft.mode === "pit" ? t(isEditing ? "saveChanges" : network && !session.offline ? "submitPitScouting" : "saveForUpload") : isEditing
+                  ? "Save changes"
+                  : network && !session.offline
+                    ? "Submit report"
+                    : "Save report for upload"}
               </Button>
               <Button
                 variant="outline"
@@ -198,21 +451,85 @@ export default function Scouting({
                       current.draft?.id === draft.id
                         ? { ...current, draft: null }
                         : current,
-                    );
+                    ).then((saved) => {
+                      if (saved && returnHash) window.location.hash = returnHash;
+                    });
                   else setCancel(true);
                 }}
               >
                 <X />
-                {cancel ? "Confirm discard draft" : "Discard draft"}
+                {draft.mode === "pit" ? t(cancel ? "cancelConfirm" : "cancel") : cancel
+                  ? isEditing
+                    ? "Confirm cancel edit"
+                    : "Confirm discard draft"
+                  : isEditing
+                    ? "Cancel edit"
+                    : "Discard draft"}
               </Button>
             </div>
           </CardContent>
         </Card>
       </div>
     );
+  }
 
+  const offlinePick = !pit && !onlineQueueMode ? pickOfflineMatch(session, mode, user) : null;
   const match = session.schedule.find((match) => match.id === matchId);
-  const suggested = match ? suggestTeam(session, match, mode) : null;
+  const suggested = match ? suggestTeam(session, match, mode, user, !onlineQueueMode) : null;
+  const myQueueIndex = !pit
+    ? session.queue.findIndex(([entryUid]) => entryUid === user)
+    : -1;
+  const myQueueEntry = myQueueIndex >= 0 ? session.queue[myQueueIndex] : undefined;
+  const myQueueMode: QueueMode = myQueueEntry?.[4] ?? "objective";
+  const myQueuedMatch = myQueueEntry
+    ? session.schedule.find((item) => matchMatchesQueue(item, myQueueEntry[2]))
+    : undefined;
+  const mySlotIndex =
+    myQueueEntry && myQueuedMatch ? myQueuedMatch.teams.indexOf(myQueueEntry[3]) : -1;
+  const allowSubjective = !!session.allowSubjective;
+  const previewEntry =
+    onlineQueueMode && !myQueueEntry && session.schedule.length
+      ? assignQueueSlots(
+          [
+            ...session.queue.map(([uid, name, , , entryMode, entryOptIn]) => ({
+              uid,
+              name,
+              allowSubjective: entryOptIn ?? entryMode === "subjective",
+            })),
+            { uid: user, name: session.name.trim() || "You", allowSubjective },
+          ],
+          session.schedule,
+          session.preferredMatchId,
+          session.activeMatch?.matchId,
+        ).find(([uid]) => uid === user)
+      : undefined;
+  const previewMatch = previewEntry
+    ? session.schedule.find((item) => matchMatchesQueue(item, previewEntry[2]))
+    : undefined;
+  const previewSlotIndex =
+    previewEntry && previewMatch ? previewMatch.teams.indexOf(previewEntry[3]) : -1;
+  const nextQueueMatchId = session.queue[0]?.[2];
+  const nextQueueMatch = nextQueueMatchId
+    ? session.schedule.find((item) => matchMatchesQueue(item, nextQueueMatchId))
+    : session.schedule.find(
+        (item) =>
+          item.id !== session.activeMatch?.matchId &&
+          (session.preferredMatchId ? item.id === session.preferredMatchId : !played(item)),
+      ) ?? session.schedule.find((item) => item.id !== session.activeMatch?.matchId);
+  const nextMatchCount = nextQueueMatch
+    ? session.queue.filter(([, , m]) => matchMatchesQueue(nextQueueMatch, m)).length
+    : 0;
+  const activeMatchObj = session.activeMatch
+    ? session.schedule.find((item) => item.id === session.activeMatch!.matchId)
+    : undefined;
+  const activeAssignments = session.activeMatch
+    ? Object.entries(session.activeMatch.assignments)
+    : [];
+  const manualTeamNumber =
+    override === "custom" || !match?.teams.length
+      ? Number(manualTeamInput)
+      : Number(override);
+  const manualTeamValid = Number.isInteger(manualTeamNumber) && manualTeamNumber >= 1;
   const teams =
     session.events[session.eventKey]?.teams ??
     [...new Set(session.schedule.flatMap((match) => match.teams))].map(
@@ -232,33 +549,23 @@ export default function Scouting({
   );
   return (
     <div className="space-y-5">
-      {submitted && (
-        <div role="status" className="notice">
-          <Check size={18} />
-          Report saved locally. Waiting for upload.
-        </div>
-      )}
       <div className="page-heading">
-        <div>
-          <h2>{pit ? "Pit scouting" : "Match scouting"}</h2>
-          <p>
-            {pit
-              ? "Record capabilities and autos before the match."
-              : "Choose a match and scouting mode."}
-          </p>
-        </div>
+        <h2>{pit ? "Pit scouting" : "Match scouting"}</h2>
         <span className="pill">
-          {session.offline ? "Offline collection" : "Local queue preview"}
+          {session.offline
+            ? "Offline"
+            : network
+              ? "Online"
+              : "No network"}
         </span>
       </div>
       <Card>
         <CardHeader>
           <CardTitle>
-            {pit ? "Start an interview" : "Your next assignment"}
+            {pit ? "Start an interview" : onlineQueueMode ? "Match queue" : "Your next assignment"}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
-          
           {pit ? (
             <label className="block space-y-2 max-w-xs">
               Team number
@@ -271,91 +578,313 @@ export default function Scouting({
             </label>
           ) : (
             <>
-              <div className="segmented">
-                {(["objective", "subjective"] as const).map((item) => (
-                  <button
-                    key={item}
-                    aria-pressed={mode === item}
-                    onClick={() => {
-                      setMode(item);
-                      setOverride("");
-                    }}
-                  >
-                    {item === "objective"
-                      ? "Objective · counts"
-                      : "Subjective · observations"}
-                  </button>
-                ))}
-              </div>
-              <label className="block space-y-2 max-w-md">
-                Match
-                <select
-                  className="field"
-                  value={matchId}
-                  onChange={(event) => setMatchId(event.target.value)}
-                >
-                  {session.schedule.map((match) => (
-                    <option key={match.id} value={match.id}>
-                      {matchLabel(match)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="assignment">
-                <span>Suggested team</span>
-                <strong>
-                  {override
-                    ? `Team ${override}`
-                    : suggested
-                      ? `Team ${suggested}`
-                      : "No uncovered team"}
-                </strong>
-                <div className="alliance-line">
-                  {match?.teams.map((number, index) => (
-                    <span
-                      key={`${index}-${number}`}
-                      className={index < 3 ? "red-team" : "blue-team"}
+              {!onlineQueueMode && (
+                <div className="segmented">
+                  {(["objective", "subjective"] as const).map((item) => (
+                    <button
+                      key={item}
+                      aria-pressed={mode === item}
+                      onClick={() => {
+                        setMode(item);
+                        setOverride("");
+                        void change((current) => ({ ...current, preferredMode: item }));
+                      }}
                     >
-                      {number}
-                    </span>
+                      {item === "objective" ? "Objective" : "Subjective"}
+                    </button>
                   ))}
                 </div>
-                <p>
-                  Balanced using your scout ID and local coverage. Shared claims
-                  are pending.
-                </p>
-              </div>
-              <details className="text-sm text-muted-foreground">
-                <summary>Manual fallback</summary>
-                <label className="block mt-3">
-                  Team for this match
-                  <select
-                    className="field mt-2"
-                    value={override}
-                    onChange={(event) => setOverride(event.target.value)}
-                  >
-                    <option value="">Use suggested team</option>
-                    {match?.teams.map((number) => (
-                      <option key={number}>{number}</option>
-                    ))}
-                  </select>
-                </label>
-              </details>
+              )}
+              {onlineQueueMode ? (
+                <>
+                  <label className="report flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 accent-primary"
+                      checked={allowSubjective}
+                      disabled={saving || queueBusy}
+                      onChange={(event) => void handleToggleSubjective(event.target.checked)}
+                    />
+                    <span className="text-sm text-foreground">
+                      Willing to do subjective scouting
+                    </span>
+                  </label>
+                  <div className="assignment">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>
+                        {myQueueEntry
+                          ? `Queue position #${myQueueIndex + 1}`
+                          : previewEntry
+                            ? "If you join now"
+                            : session.activeMatch
+                              ? `${activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId} in progress`
+                              : nextQueueMatch
+                                ? `Next: ${matchLabel(nextQueueMatch)}`
+                                : "Queue"}
+                      </span>
+                      {(myQueueEntry || previewEntry) && (
+                        <span
+                          className={`text-xs ${
+                            (myQueueEntry ? myQueueMode : previewEntry?.[4]) === "subjective"
+                              ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                              : "border-sky-500/40 text-sky-300"
+                          }`}
+                        >
+                          {(myQueueEntry ? myQueueMode : previewEntry?.[4]) === "subjective"
+                            ? "Subjective"
+                            : "Objective"}
+                        </span>
+                      )}
+                    </div>
+                    <strong>
+                      {myQueueEntry
+                        ? `Team ${myQueueEntry[3]}`
+                        : previewEntry
+                          ? `Team ${previewEntry[3]}`
+                          : nextQueueMatch
+                            ? `${nextMatchCount} slotted`
+                            : "Waiting for schedule"}
+                    </strong>
+                    {myQueueEntry && myQueuedMatch && (
+                      <div className="alliance-line">
+                        {myQueuedMatch.teams.map((number, index) => (
+                          <span
+                            key={`${index}-${number}`}
+                            className={`${index < 3 ? "red-team" : "blue-team"} ${
+                              number === myQueueEntry[3] ? "ring-1 ring-primary" : "opacity-60"
+                            }`}
+                          >
+                            {number}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="assignment-context">
+                      {myQueueEntry ? <>
+                        <span>{myQueuedMatch ? matchLabel(myQueuedMatch) : myQueueEntry[2]}</span>
+                        {mySlotIndex >= 0 && <span>{mySlotIndex < 3 ? `Red ${mySlotIndex + 1}` : `Blue ${mySlotIndex - 2}`}</span>}
+                        <span>Waiting for lead</span>
+                      </> : previewEntry ? <>
+                        <span>{previewMatch ? matchLabel(previewMatch) : previewEntry[2]}</span>
+                        <span>Join to claim</span>
+                      </> : <span>Join to get your next assignment.</span>}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label className="block space-y-2 max-w-md">
+                    Match
+                    <select
+                      className="field"
+                      value={matchId}
+                      onChange={(event) => {
+                        setMatchId(event.target.value);
+                        setManualMatchPicked(true);
+                        setOverride("");
+                      }}
+                    >
+                      {session.schedule.map((match) => (
+                        <option key={match.id} value={match.id}>
+                          {matchLabel(match)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="assignment">
+                    <span>Suggested team</span>
+                    <strong>
+                      {override
+                        ? `Team ${override}`
+                        : suggested
+                          ? `Team ${suggested}`
+                          : "No assignment for this mode"}
+                    </strong>
+                    <div className="alliance-line">
+                      {match?.teams.map((number, index) => (
+                        <span
+                          key={`${index}-${number}`}
+                          className={index < 3 ? "red-team" : "blue-team"}
+                        >
+                          {number}
+                        </span>
+                      ))}
+                    </div>
+                    <p>
+                      {match?.time
+                        ? `Scheduled ${new Date(match.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, `
+                        : ""}
+                      {offlinePlan
+                        ? plannedStation
+                          ? `${stationLabel(plannedStation.station)} (${plannedStation.mode}${plannedStation.backup ? ", backup" : ""})`
+                          : queueError ? "Station unavailable. Use manual fallback for now." : network ? "Getting your fallback station…" : "Connect once to get your station, or use manual fallback."
+                        : "Local fallback station."}
+                    </p>
+                  </div>
+                  <details className="text-sm text-muted-foreground">
+                    <summary>Manual fallback</summary>
+                    <label className="block mt-3">
+                      Team for this match
+                      <select
+                        className="field mt-2"
+                        value={override}
+                        onChange={(event) => setOverride(event.target.value)}
+                      >
+                        <option value="">Use suggested team</option>
+                        {match?.teams.map((number) => (
+                          <option key={number}>{number}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </details>
+                </>
+              )}
             </>
           )}
-          <Button
-            size="lg"
-            disabled={
-              saving ||
-              (pit
-                ? !/^\d+$/.test(team) || Number(team) < 1
-                : !suggested && !override)
-            }
-            onClick={() => ready()}
-          >
-            {pit ? "Start pit scouting" : "Ready · claim team"}
-            <ArrowRight />
-          </Button>
+          {queueError && (
+            <p role="alert" className="text-sm text-amber-300">
+              {queueError}
+            </p>
+          )}
+          {onlineQueueMode ? (
+            <>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  size="lg"
+                  variant={myQueueEntry ? "outline" : "default"}
+                  disabled={saving || queueBusy || (!myQueueEntry && !session.schedule.length)}
+                  onClick={() => void (myQueueEntry ? handleLeaveQueue() : handleJoinQueue())}
+                >
+                  {queueBusy
+                    ? myQueueEntry
+                      ? "Leaving queue…"
+                      : "Joining queue…"
+                    : myQueueEntry
+                      ? "Leave queue"
+                      : "Join queue"}
+                  {!myQueueEntry && <ArrowRight />}
+                </Button>
+                <Button
+                  size="lg"
+                  variant={manualOpen ? "secondary" : "outline"}
+                  disabled={saving}
+                  aria-expanded={manualOpen}
+                  onClick={() => {
+                    setQueueError("");
+                    setManualOpen((open) => !open);
+                  }}
+                >
+                  Manual fallback
+                </Button>
+                {isLead && (
+                  session.activeMatch ? (
+                    <Button
+                      size="lg"
+                      variant="destructive"
+                      disabled={saving || queueBusy}
+                      onClick={() => void handleLeadEndMatch()}
+                    >
+                      <Square size={16} />
+                      End match
+                    </Button>
+                  ) : (
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      disabled={saving || queueBusy || !session.queue.length}
+                      onClick={() => void handleLeadStartMatch()}
+                    >
+                      <Play size={16} />
+                      Start match
+                    </Button>
+                  )
+                )}
+              </div>
+              {manualOpen && (
+                <div className="report space-y-4">
+                  <div className="form-grid">
+                    <label className="block space-y-2">
+                      Mode
+                      <select
+                        className="field"
+                        value={mode}
+                        onChange={(event) => setMode(event.target.value as QueueMode)}
+                      >
+                        <option value="objective">Objective</option>
+                        <option value="subjective">Subjective</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-2">
+                      Match
+                      <select
+                        className="field"
+                        value={matchId}
+                        onChange={(event) => {
+                          setMatchId(event.target.value);
+                          setOverride("");
+                        }}
+                      >
+                        {session.schedule.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {matchLabel(item)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-2">
+                      Team
+                      <select
+                        className="field"
+                        value={override}
+                        onChange={(event) => setOverride(event.target.value)}
+                      >
+                        <option value="">Choose team…</option>
+                        {match?.teams.map((number, index) => (
+                          <option key={`${index}-${number}`} value={String(number)}>
+                            {number} ({index < 3 ? `Red ${index + 1}` : `Blue ${index - 2}`})
+                          </option>
+                        ))}
+                        <option value="custom">Custom team number…</option>
+                      </select>
+                    </label>
+                  </div>
+                  {(override === "custom" || !match?.teams.length) && (
+                    <label className="block space-y-2 max-w-xs">
+                      Custom team number
+                      <Input
+                        type="number"
+                        min={1}
+                        placeholder="e.g. 955"
+                        value={manualTeamInput}
+                        onChange={(event) => setManualTeamInput(event.target.value)}
+                      />
+                    </label>
+                  )}
+                  <Button
+                    disabled={saving || !manualTeamValid}
+                    onClick={startManualDraft}
+                  >
+                    {manualTeamValid ? `Start scouting Team ${manualTeamNumber}` : "Choose a team"}
+                    <ArrowRight />
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <Button
+              size="lg"
+              disabled={
+                saving ||
+                (pit
+                  ? !/^\d+$/.test(team) || Number(team) < 1
+                  : !suggested && !override)
+              }
+              onClick={() => ready()}
+            >
+              {pit ? "Start pit scouting" : "Ready"}
+              <ArrowRight />
+            </Button>
+          )}
         </CardContent>
       </Card>
       {pit ? (
@@ -392,11 +921,127 @@ export default function Scouting({
             )}
           </CardContent>
         </Card>
-      ) : (
-        <Todo title="Shared Ready queue">
-          Server claims, lead overrides, and assignment delivery.
-        </Todo>
-      )}
+      ) : onlineQueueMode ? (
+        <>
+          {session.activeMatch && (
+            <Card>
+              <CardHeader className="flex-row items-center justify-between gap-3">
+                <CardTitle>
+                  Active: {activeMatchObj ? matchLabel(activeMatchObj) : session.activeMatch.matchId}
+                </CardTitle>
+                <span className="pill border-emerald-500/40 text-emerald-300">
+                  {activeAssignments.filter(([uid, info]) => !session.reports.some(r => r.ownerUid === uid && r.matchId === session.activeMatch?.matchId && r.mode === (info.mode ?? "objective") && r.submittedAt >= session.activeMatch!.startedAt)).length} scouting
+                </span>
+              </CardHeader>
+              <CardContent>
+                <ul className="space-y-2">
+                  {activeAssignments.map(([uid, info]) => (
+                    <li
+                      key={uid}
+                      className={`flex items-center justify-between gap-3 rounded border p-3 ${
+                        uid === user ? "border-primary/60 bg-primary/10" : "border-border bg-secondary/40"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="min-w-14 px-2.5 py-1 rounded border border-border bg-secondary text-center text-sm font-semibold tabular-nums">
+                          {info.team}
+                        </div>
+                        <span className="text-sm font-medium">{formatPersonName(info.name)}</span>
+                        {session.reports.some(r => r.ownerUid === uid && r.matchId === session.activeMatch?.matchId && r.mode === (info.mode ?? "objective") && r.submittedAt >= session.activeMatch!.startedAt) && <span className="text-xs text-emerald-300">Submitted</span>}
+                        <span
+                          className={`text-xs ${
+                            info.mode === "subjective"
+                              ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                              : "border-sky-500/40 text-sky-300"
+                          }`}
+                        >
+                          {info.mode === "subjective" ? "Subjective" : "Objective"}
+                        </span>
+                        {uid === user && (
+                          <span className="text-xs text-primary">You</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-3">
+              <CardTitle>Shared queue</CardTitle>
+              <span className="pill">{session.queue.length} queued</span>
+            </CardHeader>
+            <CardContent>
+              {session.queue.length ? (
+                <ul className="space-y-2">
+                  {session.queue.map(([uid, scoutName, queuedMatchKey, queuedTeam, entryMode, entryOptIn], index) => {
+                    const isMine = uid === user;
+                    const queuedMatch = session.schedule.find((item) =>
+                      matchMatchesQueue(item, queuedMatchKey),
+                    );
+                    const teamIndex = queuedMatch?.teams.indexOf(queuedTeam) ?? -1;
+                    const allianceClass =
+                      teamIndex >= 0 && teamIndex < 3
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                        : teamIndex >= 3
+                          ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                          : "border-border bg-secondary text-foreground";
+                    const resolvedMode = entryMode ?? "objective";
+                    return (
+                      <li
+                        key={`${uid}-${queuedMatchKey}-${queuedTeam}-${index}`}
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded border p-3 ${
+                          isMine
+                            ? "border-primary/60 bg-primary/10"
+                            : "border-border bg-secondary/40"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-xs font-mono text-muted-foreground w-6">
+                            #{index + 1}
+                          </span>
+                          <div
+                            className={`min-w-14 px-2.5 py-1.5 rounded border text-center text-sm font-semibold tabular-nums ${allianceClass}`}
+                          >
+                            {queuedTeam}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium truncate">{formatPersonName(scoutName)}</span>
+                              <span
+                                className={`text-xs ${
+                                  resolvedMode === "subjective"
+                                    ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                                    : "border-sky-500/40 text-sky-300"
+                                }`}
+                              >
+                                {resolvedMode === "subjective" ? "Subjective" : "Objective"}
+                              </span>
+                              {isMine && (
+                                <span className="text-xs text-primary">You</span>
+                              )}
+                            </div>
+                            <div className="text-xs text-muted-foreground flex flex-wrap gap-2 mt-0.5">
+                              <span>
+                                {queuedMatch ? matchLabel(queuedMatch) : queuedMatchKey}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="empty">
+                  No one is in the queue yet.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      ) : null}
     </div>
   );
 }
