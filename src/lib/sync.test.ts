@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("./firebase", () => ({ db: {} }));
-import { acknowledgeUpload, buildPublishedSchedule, parseQueueDoc } from "./sync";
+import { acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, buildPublishedSchedule, parseQueueDoc } from "./sync";
 import { mergeScannedReports } from "./transfer";
 import { applyPublishedSchedule, initialSession, offlinePlanForDay, parseOfflinePlan, reserveOfflineStation, submitDraft, suggestTeam, type OfflinePlan, type Report } from "./model";
 
@@ -161,5 +161,27 @@ describe("collection mode recovery", () => {
     expect(scout.events.demo.officialOprs).toEqual({ frc955: 100 });
     expect(scout.events.demo.rankings?.frc955.rank).toBe(1);
     expect(scout.tbaApiKey).toBeUndefined();
+  });
+});
+
+
+describe("live report corrections", () => {
+  it("detects a lead edit with the original submission time and updates downloaded answers", () => {
+    const original = report();
+    const session = { ...initialSession(), reports: [original] };
+    const edited = { ...original, editedAt: 200, editedBy: "lead", values: { autoFuel: 20 } };
+    expect(hasReportUpdates(session, [edited])).toBe(true);
+    const updated = mergeDownloadedReports(session, [edited]);
+    expect(updated.reports).toEqual([edited]);
+    expect(hasReportUpdates(updated, [edited])).toBe(false);
+    expect(hasReportUpdates(session, [{ ...original, values: { autoFuel: 30 } }])).toBe(true);
+  });
+
+  it("preserves unsent local edits when the server sends another version", () => {
+    const local = { ...report(), editedAt: 300, values: { autoFuel: 40 } };
+    const session = { ...initialSession(), reports: [local], outbox: [local.id] };
+    expect(hasReportUpdates(session, [report()])).toBe(false);
+    expect(mergeDownloadedReports(session, [report()]).reports).toEqual([local]);
+    expect(hasReportUpdates(session, [], new Set([local.id]))).toBe(false);
   });
 });

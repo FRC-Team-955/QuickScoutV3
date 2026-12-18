@@ -23,7 +23,7 @@ import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
 import { applyPublishedSchedule, formatPersonName, type Report, type Session } from "./lib/model";
-import { applyCollectionMode, acknowledgeUpload, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
+import { applyCollectionMode, acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
 const tabs = [
@@ -382,22 +382,6 @@ useEffect(() => {
 
   function canTransfer(uid: string) {
     return navigator.onLine && !!sessionRef.current && auth.currentUser?.uid === uid;
-  }
-
-  function hasReportUpdates(current: Session, incoming: Report[], removedIds?: Set<string>) {
-    const pending = new Set(current.outbox);
-    const existing = new Map(current.reports.map((report) => [report.id, report]));
-    if (removedIds) {
-      for (const id of removedIds) {
-        if (!pending.has(id) && existing.has(id)) return true;
-      }
-    }
-    for (const report of incoming) {
-      if (pending.has(report.id)) continue;
-      const local = existing.get(report.id);
-      if (!local || local.submittedAt !== report.submittedAt) return true;
-    }
-    return false;
   }
 
   async function drainOutbox(account: User): Promise<boolean> {
