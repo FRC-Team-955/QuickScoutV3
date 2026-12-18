@@ -12,6 +12,7 @@ import Lead from "./pages/Lead";
 import OPR from "./pages/OPR";
 import Leaderboard from "./pages/Leaderboard";
 import TeamViewer from "./components/TeamViewer";
+import { useIntegrationKeys } from "./lib/use-integration-keys";
 import { useNexus } from "./lib/use-nexus";
 import PitDisplay from "./pages/PitDisplay";
 import { useSession } from "./lib/use-session";
@@ -81,6 +82,7 @@ export default function App() {
   const schoolAccount = /^[^@]+@student[.]csd509j[.]net$/.test(user?.email ?? "");
   const accountAuthorized =
     !!user && isLead !== undefined && (isLead || (schoolAccount && emailVerified));
+  const integrationKeys = useIntegrationKeys(session, change, network, accountAuthorized && isLead ? user?.uid : undefined);
   const nexusSource = useNexus(session, change, network, accountAuthorized, !!isLead);
 
   useEffect(() => {
@@ -766,6 +768,7 @@ useEffect(() => {
                 change={change}
                 source={source}
                 nexusSource={nexusSource}
+                integrationKeys={integrationKeys}
                 network={network}
                 saving={saving}
                 user={user.uid}

@@ -1,0 +1,14 @@
+// Add this match block INSIDE match /databases/{database}/documents,
+// alongside your existing users, reports, queue and events blocks.
+// Uses your existing isLead() function. Do not replace your full rules with this file.
+match /leadSettings/integrations {
+  allow get: if isLead();
+  allow create, update: if isLead()
+    && request.resource.data.keys().hasOnly(['tbaApiKey', 'nexusApiKey'])
+    && (!('tbaApiKey' in request.resource.data)
+        || (request.resource.data.tbaApiKey is string
+            && request.resource.data.tbaApiKey.size() <= 4096))
+    && (!('nexusApiKey' in request.resource.data)
+        || (request.resource.data.nexusApiKey is string
+            && request.resource.data.nexusApiKey.size() <= 4096));
+}
