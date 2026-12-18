@@ -116,6 +116,7 @@ export type Session = {
   collectionModeRevision?: number;
   tbaApiKey?: string;
   nexusApiKey?: string;
+  integrationKeyChanges?: Partial<{ tbaApiKey: string; nexusApiKey: string }>;
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
   offlinePlans?: Record<string, OfflinePlan>;

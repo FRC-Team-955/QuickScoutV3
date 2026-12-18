@@ -11,6 +11,7 @@ import { applyEvent, applyPublishedSchedule, formatPersonName, matchMatchesQueue
 import { changeSession } from "@/lib/storage";
 import { applyCollectionMode, endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
+import type { IntegrationKeySource } from "@/lib/use-integration-keys";
 import type { NexusSource } from "@/lib/use-nexus";
 import type { EventSource } from "@/lib/use-event";
 
@@ -19,6 +20,7 @@ export default function Lead({
   change,
   source,
   nexusSource,
+  integrationKeys,
   network,
   saving,
   user,
@@ -29,6 +31,7 @@ export default function Lead({
   change: ChangeSession;
   source: EventSource;
   nexusSource: NexusSource;
+  integrationKeys: IntegrationKeySource;
   network: boolean;
   saving: boolean;
   user: string;
@@ -413,12 +416,17 @@ export default function Lead({
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {integrationKeys.error && <div role="alert" className="text-sm text-amber-300">
+              <p>{integrationKeys.error}</p>
+              <Button variant="outline" onClick={integrationKeys.retry}>Retry sharing keys</Button>
+            </div>}
+            {integrationKeys.pending && !integrationKeys.error && <p role="status" className="text-sm text-muted-foreground">Keys saved locally. Waiting to share with leads.</p>}
             <label className="block space-y-2">
               TBA API key
-              <Input type="password" autoComplete="off" defaultValue={session.tbaApiKey ?? ""}
+              <Input type="password" autoComplete="off" key={`tba-${session.tbaApiKey ?? ""}`} defaultValue={session.tbaApiKey ?? ""}
                 placeholder={source.hasApiKey ? "Connected" : "Connect The Blue Alliance"}
-                onBlur={event => void change(current => ({ ...current, tbaApiKey: event.target.value.trim() }))} />
-              <small className="block text-muted-foreground">Create a Read API key in your <a className="underline" href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer">TBA account</a>. Saved only on this device; scouts use published data.</small>
+                onBlur={event => void integrationKeys.save("tbaApiKey", event.target.value)} />
+              <small className="block text-muted-foreground">Create a Read API key in your <a className="underline" href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer">TBA account</a>. Shared privately between leads; scouts use published data.</small>
             </label>
             <section className="space-y-3 border-t pt-3" aria-labelledby="pit-queue-heading">
               <div className="flex items-center gap-1">
@@ -429,12 +437,12 @@ export default function Lead({
               </div>
               {queueHelp && <p id="pit-queue-help" className="text-sm text-muted-foreground">
                 Optional live queue times from <a className="underline" href="https://frc.nexus/en/api" target="_blank" rel="noreferrer">Nexus</a>.
-                Keep lead open to share updates every minute. The key stays on this device.
+                Keep lead open to share updates every minute. Keys are shared only with leads.
               </p>}
               <label className="block space-y-2">Nexus API key
-                <Input type="password" autoComplete="off" defaultValue={session.nexusApiKey ?? ""}
+                <Input type="password" autoComplete="off" key={`nexus-${session.nexusApiKey ?? ""}`} defaultValue={session.nexusApiKey ?? ""}
                   placeholder={nexusSource.hasApiKey ? "Configured" : "Nexus key"}
-                  onBlur={event => void change(current => ({ ...current, nexusApiKey: event.target.value.trim() }))} />
+                  onBlur={event => void integrationKeys.save("nexusApiKey", event.target.value)} />
               </label>
               <label className="block space-y-2">Nexus event key
                 <Input defaultValue={session.nexusKeys[session.eventKey] ?? session.eventKey}
