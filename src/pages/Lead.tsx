@@ -1,6 +1,6 @@
 import OfflinePlanCard from "@/components/OfflinePlanCard";
 import { useState } from "react";
-import { Check, CloudDownload, Play, ScanLine, Share2, Square, Radio } from "lucide-react";
+import { Check, CloudDownload, Play, ScanLine, Share2, Square, Radio, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +41,7 @@ export default function Lead({
   const [message, setMessage] = useState("");
   const [queueBusy, setQueueBusy] = useState(false);
   const [queueMessage, setQueueMessage] = useState("");
+  const [queueHelp, setQueueHelp] = useState(false);
   const [modeBusy, setModeBusy] = useState(false);
   const [modeMessage, setModeMessage] = useState("");
   const online = network && !session.offline;
@@ -419,8 +420,17 @@ export default function Lead({
                 onBlur={event => void change(current => ({ ...current, tbaApiKey: event.target.value.trim() }))} />
               <small className="block text-muted-foreground">Create a Read API key in your <a className="underline" href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer">TBA account</a>. Saved only on this device; scouts use published data.</small>
             </label>
-            <details className="plain-section">
-              <summary>Live pit queue times (optional)</summary>
+            <section className="space-y-3 border-t pt-3" aria-labelledby="pit-queue-heading">
+              <div className="flex items-center gap-1">
+                <h3 id="pit-queue-heading">Pit queue</h3>
+                <Button type="button" variant="ghost" size="icon" className="h-9 w-9"
+                  aria-label="About pit queue" aria-expanded={queueHelp} aria-controls="pit-queue-help"
+                  onClick={() => setQueueHelp(open => !open)}><Info size={16} /></Button>
+              </div>
+              {queueHelp && <p id="pit-queue-help" className="text-sm text-muted-foreground">
+                Optional live queue times from <a className="underline" href="https://frc.nexus/en/api" target="_blank" rel="noreferrer">Nexus</a>.
+                Keep lead open to share updates every minute. The key stays on this device.
+              </p>}
               <label className="block space-y-2">Nexus API key
                 <Input type="password" autoComplete="off" defaultValue={session.nexusApiKey ?? ""}
                   placeholder={nexusSource.hasApiKey ? "Configured" : "Nexus key"}
@@ -430,12 +440,11 @@ export default function Lead({
                 <Input defaultValue={session.nexusKeys[session.eventKey] ?? session.eventKey}
                   onBlur={event => void change(current => ({ ...current, nexusKeys: { ...current.nexusKeys, [current.eventKey]: event.target.value.trim() } }))} />
               </label>
-              <p className="text-sm text-muted-foreground">Get a key from <a className="underline" href="https://frc.nexus/en/api" target="_blank" rel="noreferrer">Nexus</a>. Keep lead open on this device to share queue times every minute. The key stays here.</p>
               <Button variant="outline" disabled={!network || !nexusSource.hasApiKey || nexusSource.loading || session.eventKey === "demo"} onClick={() => void nexusSource.refresh()}>
                 {nexusSource.loading ? "Refreshing queue…" : "Refresh pit queue"}
               </Button>
               {nexusSource.error && <p role="alert">{nexusSource.error}</p>}
-            </details>
+            </section>
             <label className="block space-y-2">
               TBA event key
               <Input
