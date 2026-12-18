@@ -30,6 +30,21 @@ export function acknowledgeUpload(session: Session, uploaded: Report, now = Date
   };
 }
 
+export function hasReportUpdates(session: Session, incoming: Report[], removedIds?: Set<string>): boolean {
+  const pending = new Set(session.outbox);
+  const existing = new Map(session.reports.map((report) => [report.id, report]));
+  if (removedIds) {
+    for (const id of removedIds) {
+      if (!pending.has(id) && existing.has(id)) return true;
+    }
+  }
+  return incoming.some((report) => {
+    if (pending.has(report.id)) return false;
+    const local = existing.get(report.id);
+    return !local || !sameReport(local, report);
+  });
+}
+
 // Keep local records absent from the response; pending local edits take priority.
 export function mergeDownloadedReports(
   session: Session,

@@ -75,9 +75,12 @@ export default function PitDisplay({
         (team) => String(team).replace(/^frc/, "") === String(session.homeTeam),
       ) && !/played|complete/i.test(match.status ?? ""),
   );
-  const webcast = session.events[session.eventKey]?.webcasts[webcastIndex];
+  const webcasts = session.events[session.eventKey]?.webcasts ?? [];
+  const useCustomStream = customStream || webcasts.length === 0;
+  const webcast = webcasts[webcastIndex];
+  const nexusApiKey = session.nexusApiKey || import.meta.env.VITE_NEXUS_API_KEY;
   const customId = youtubeVideoId(youtubeLink);
-  const streamUrl = buildStreamUrl(customStream ? customId ? { type: "youtube", channel: customId } : undefined : webcast);
+  const streamUrl = buildStreamUrl(useCustomStream ? customId ? { type: "youtube", channel: customId } : undefined : webcast);
   const upcomingIndex = session.schedule.findIndex((match) => !played(match));
   const nextIndex = upcomingIndex < 0 ? session.schedule.length - 1 : upcomingIndex;
   // Keep the next match and its successors visible; history uses any spare rows.
@@ -104,14 +107,14 @@ export default function PitDisplay({
   }, [matchCount, session.schedule, nextIndex]);
   const nextHome = session.schedule.find((match) => match.teams.includes(session.homeTeam) && !played(match));
   async function refreshNexus() {
-    if (!network || loading) return;
+    if (!network || loading || !nexusApiKey) return;
     const request = new AbortController();
     controller.current = request;
     setLoading(true);
     setError("");
     const timer = setTimeout(() => request.abort(), 10000);
     try {
-      const status = await fetchNexus(nexusKey, request.signal);
+      const status = await fetchNexus(nexusKey, request.signal, nexusApiKey);
       if (!request.signal.aborted)
         await change((current) => ({ ...current, nexus: { ...current.nexus, [nexusKey]: status } }));
     } catch (error) {
@@ -165,7 +168,7 @@ export default function PitDisplay({
                 <h3>
                   {!network
                     ? "No network"
-                    : customStream
+                    : useCustomStream
                       ? customId ? "Video ready" : "Paste a YouTube link"
                       : webcast ? "Event stream ready" : "No webcast in cache"}
                 </h3>
@@ -177,14 +180,14 @@ export default function PitDisplay({
                 Webcast
                 <select
                   className="field mt-2"
-                  value={customStream ? "custom" : webcastIndex}
+                  value={useCustomStream ? "custom" : webcastIndex}
                   onChange={(event) => {
                     setCustomStream(event.target.value === "custom");
                     if (event.target.value !== "custom") setWebcastIndex(Number(event.target.value));
                     setStream(false);
                   }}
                 >
-                  {(session.events[session.eventKey]?.webcasts ?? []).map((webcast, index) => (
+                  {webcasts.map((webcast, index) => (
                     <option key={index} value={index}>
                       {webcast.type === "youtube" ? "YouTube" : webcast.type} {index + 1}
                     </option>
@@ -192,9 +195,12 @@ export default function PitDisplay({
                   <option value="custom">Use a YouTube link</option>
                 </select>
               </label>
-              {customStream && <label>YouTube link
+              {useCustomStream && <label>YouTube link
                 <Input className="mt-2" type="url" placeholder="https://www.youtube.com/watch?v=…" value={youtubeLink} onChange={e => { setYoutubeLink(e.target.value); setStream(false); }} />
               </label>}
+              {useCustomStream && youtubeLink.trim() && !customId && (
+                <p role="alert">Use a YouTube video or live-stream link.</p>
+              )}
             <Button
               variant="outline"
               disabled={!streamUrl || !network}
@@ -218,8 +224,15 @@ export default function PitDisplay({
             <a className="underline" href="https://frc.nexus" target="_blank" rel="noreferrer">
               Nexus
             </a>
-            . Ended events are unavailable.
+            . Optional queue times; not needed for the video or match schedule.
           </p>
+          <label>
+            Nexus API key
+            <Input type="password" autoComplete="off" value={session.nexusApiKey ?? ""}
+              placeholder={import.meta.env.VITE_NEXUS_API_KEY ? "Provided by deployment" : "Required only for Nexus queue times"}
+              onChange={event => void change(current => ({ ...current, nexusApiKey: event.target.value.trim() }))} />
+          </label>
+          <p className="text-xs text-muted-foreground">Saved on this device. Get a key from <a className="underline" href="https://frc.nexus/api" target="_blank" rel="noreferrer">Nexus</a>.</p>
           <div className="filter-bar">
             <label>
               Nexus event key
@@ -235,7 +248,7 @@ export default function PitDisplay({
               />
             </label>
             <Button
-              disabled={!network || loading || !/^[a-zA-Z0-9_-]{3,64}$/.test(nexusKey)}
+              disabled={!network || loading || !nexusApiKey || !/^[a-zA-Z0-9_-]{3,64}$/.test(nexusKey)}
               onClick={() => void refreshNexus()}
             >
               {loading ? "Loading queue…" : "Refresh queue"}
@@ -278,7 +291,7 @@ export default function PitDisplay({
               </small>
             </div>
           ) : (
-            <p className="empty">No Nexus data loaded.</p>
+            <p className="empty">{nexusApiKey ? "No queue times loaded." : "Add a Nexus key to enable live queue times."}</p>
           )}
         </CardContent>
       </Card>
