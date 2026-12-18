@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("./firebase", () => ({ db: {} }));
-import { acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, buildPublishedSchedule, parseQueueDoc } from "./sync";
+import { applyLiveQueueDoc, acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, buildPublishedSchedule, parseQueueDoc } from "./sync";
 import { mergeScannedReports } from "./transfer";
 import { applyPublishedSchedule, initialSession, offlinePlanForDay, parseOfflinePlan, reserveOfflineStation, submitDraft, suggestTeam, type OfflinePlan, type Report } from "./model";
 
@@ -183,5 +183,42 @@ describe("live report corrections", () => {
     expect(hasReportUpdates(session, [report()])).toBe(false);
     expect(mergeDownloadedReports(session, [report()]).reports).toEqual([local]);
     expect(hasReportUpdates(session, [], new Set([local.id]))).toBe(false);
+  });
+});
+
+
+describe("assignment delivery while scouting", () => {
+  const activeMatch = { id: "start-1", matchId: "demo-qm1", startedAt: 100, assignments: { author: { team: 955, mode: "objective" } } };
+  it("does not reopen an offline/manual draft after mode changes and submission", () => {
+    const draft = report();
+    let session = { ...initialSession(), name: "Scout", draft, offline: true };
+    session = applyLiveQueueDoc(session, { activeMatch, collectionMode: { offline: true, updatedAt: 100, revision: 1 } }, "author") as typeof session;
+    expect(session.draft).toBe(draft);
+    expect(session.lastStartedMatchId).toBe("start-1");
+    const saved = submitDraft(session, 200);
+    const online = applyLiveQueueDoc(saved, { activeMatch, collectionMode: { offline: false, updatedAt: 300, revision: 2 } }, "author");
+    expect(online.draft).toBeNull();
+    expect(online.reports).toHaveLength(1);
+  });
+
+  it("ignores a late assignment for an already submitted report", () => {
+    const session = { ...initialSession(), reports: [report()] };
+    expect(applyLiveQueueDoc(session, { activeMatch }, "author").draft).toBeNull();
+  });
+
+  it("preserves a different draft, then opens the next assignment only once", () => {
+    const session = { ...initialSession(), draft: { ...report(), matchId: "demo-qm2" } };
+    const waiting = applyLiveQueueDoc(session, { activeMatch }, "author");
+    expect(waiting.draft).toBe(session.draft);
+    expect(waiting.lastStartedMatchId).toBeUndefined();
+    const started = applyLiveQueueDoc({ ...waiting, draft: null }, { activeMatch }, "author");
+    expect(started.draft?.matchId).toBe("demo-qm1");
+    expect(applyLiveQueueDoc({ ...started, draft: null }, { activeMatch }, "author").draft).toBeNull();
+  });
+
+  it("does not open scout assignments on pit displays or confuse other authors' reports", () => {
+    const session = { ...initialSession(), reports: [{ ...report(), ownerUid: "other" }] };
+    expect(applyLiveQueueDoc(session, { activeMatch }, "author", false).draft).toBeNull();
+    expect(applyLiveQueueDoc(session, { activeMatch }, "author").draft?.ownerUid).toBe("author");
   });
 });

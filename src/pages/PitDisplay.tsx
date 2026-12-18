@@ -6,17 +6,14 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import MatchCard from "@/components/MatchCard";
 import { buildStreamUrl, youtubeVideoId, played } from "@/lib/tba";
-import { fetchNexus, formatCountdown } from "@/lib/nexus";
+import { formatCountdown } from "@/lib/nexus";
 import type { Session } from "@/lib/model";
-import type { ChangeSession } from "@/lib/use-session";
 
 export default function PitDisplay({
   session,
-  change,
   network,
 }: {
   session: Session;
-  change: ChangeSession;
   network: boolean;
 }) {
   const [fullscreen, setFullscreen] = useState(false);
@@ -29,27 +26,11 @@ export default function PitDisplay({
   const [webcastIndex, setWebcastIndex] = useState(0);
   const [customStream, setCustomStream] = useState(false);
   const [youtubeLink, setYoutubeLink] = useState("");
-  const [nexusKey, setNexusKey] = useState(
-    session.nexusKeys[session.eventKey] ?? (session.eventKey === "demo" ? "2026joh" : session.eventKey),
-  );
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    controller.current?.abort();
-    setLoading(false);
-    return () => controller.current?.abort();
-  }, [network, session.eventKey]);
   useEffect(() => { setStream(false); setCustomStream(false); setWebcastIndex(0); }, [session.eventKey]);
-  useEffect(() => {
-    controller.current?.abort();
-    setLoading(false);
-    setError("");
-  }, [nexusKey]);
   useEffect(() => {
     const changed = () => setFullscreen(document.fullscreenElement === displayRef.current);
     document.addEventListener("fullscreenchange", changed);
@@ -68,7 +49,7 @@ export default function PitDisplay({
       setFullscreen(true);
     }
   }
-  const cached = session.nexus[nexusKey];
+  const cached = session.nexus[session.eventKey];
   const queue = cached?.matches.find(
     (match) =>
       [...(match.redTeams ?? []), ...(match.blueTeams ?? [])].some(
@@ -78,7 +59,6 @@ export default function PitDisplay({
   const webcasts = session.events[session.eventKey]?.webcasts ?? [];
   const useCustomStream = customStream || webcasts.length === 0;
   const webcast = webcasts[webcastIndex];
-  const nexusApiKey = session.nexusApiKey || import.meta.env.VITE_NEXUS_API_KEY;
   const customId = youtubeVideoId(youtubeLink);
   const streamUrl = buildStreamUrl(useCustomStream ? customId ? { type: "youtube", channel: customId } : undefined : webcast);
   const upcomingIndex = session.schedule.findIndex((match) => !played(match));
@@ -106,29 +86,6 @@ export default function PitDisplay({
     return () => observer.disconnect();
   }, [matchCount, session.schedule, nextIndex]);
   const nextHome = session.schedule.find((match) => match.teams.includes(session.homeTeam) && !played(match));
-  async function refreshNexus() {
-    if (!network || loading || !nexusApiKey) return;
-    const request = new AbortController();
-    controller.current = request;
-    setLoading(true);
-    setError("");
-    const timer = setTimeout(() => request.abort(), 10000);
-    try {
-      const status = await fetchNexus(nexusKey, request.signal, nexusApiKey);
-      if (!request.signal.aborted)
-        await change((current) => ({ ...current, nexus: { ...current.nexus, [nexusKey]: status } }));
-    } catch (error) {
-      if (controller.current === request)
-        setError(
-          request.signal.aborted
-            ? "Queue refresh stopped."
-            : String(error instanceof Error ? error.message : error),
-        );
-    } finally {
-      clearTimeout(timer);
-      if (controller.current === request) setLoading(false);
-    }
-  }
   return (
     <div ref={displayRef} className={`pit-display${fullscreen ? " is-fullscreen" : ""}`} role={fullscreen ? "dialog" : undefined} aria-modal={fullscreen || undefined} aria-label={fullscreen ? "Pit display" : undefined}>
       <div className="pit-display-header">
@@ -219,46 +176,6 @@ export default function PitDisplay({
         <summary>Nexus queue information</summary>
       <Card>
         <CardContent className="space-y-4">
-          <p className="text-xs text-muted-foreground">
-            Live queue data from{" "}
-            <a className="underline" href="https://frc.nexus" target="_blank" rel="noreferrer">
-              Nexus
-            </a>
-            . Optional queue times; not needed for the video or match schedule.
-          </p>
-          <label>
-            Nexus API key
-            <Input type="password" autoComplete="off" value={session.nexusApiKey ?? ""}
-              placeholder={import.meta.env.VITE_NEXUS_API_KEY ? "Provided by deployment" : "Required only for Nexus queue times"}
-              onChange={event => void change(current => ({ ...current, nexusApiKey: event.target.value.trim() }))} />
-          </label>
-          <p className="text-xs text-muted-foreground">Saved on this device. Get a key from <a className="underline" href="https://frc.nexus/api" target="_blank" rel="noreferrer">Nexus</a>.</p>
-          <div className="filter-bar">
-            <label>
-              Nexus event key
-              <Input
-                value={nexusKey}
-                onChange={(event) => setNexusKey(event.target.value.trim())}
-                onBlur={() =>
-                  void change((current) => ({
-                    ...current,
-                    nexusKeys: { ...current.nexusKeys, [current.eventKey]: nexusKey },
-                  }))
-                }
-              />
-            </label>
-            <Button
-              disabled={!network || loading || !nexusApiKey || !/^[a-zA-Z0-9_-]{3,64}$/.test(nexusKey)}
-              onClick={() => void refreshNexus()}
-            >
-              {loading ? "Loading queue…" : "Refresh queue"}
-            </Button>
-          </div>
-          {error && (
-            <p role="alert" className="text-amber-300">
-              {error}
-            </p>
-          )}
           {cached ? (
             <div className="queue-announcement">
               <p>
@@ -287,11 +204,11 @@ export default function PitDisplay({
                       cached.dataAsOfTime < 10000000000 ? cached.dataAsOfTime * 1000 : cached.dataAsOfTime,
                     ).toLocaleString()
                   : "Timestamp unavailable"}
-                . Refresh to confirm current status.
+                .
               </small>
             </div>
           ) : (
-            <p className="empty">{nexusApiKey ? "No queue times loaded." : "Add a Nexus key to enable live queue times."}</p>
+            <p className="empty">Live queue times haven’t been shared by lead yet.</p>
           )}
         </CardContent>
       </Card>
