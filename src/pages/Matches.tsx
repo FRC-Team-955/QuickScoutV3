@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input";
 import MatchCard from "@/components/MatchCard";
 import { played } from "@/lib/tba";
 import type { Session } from "@/lib/model";
-export default function Matches({ session }: { session: Session }) {
+export default function Matches({ session, onOpenTeam }: { session: Session; onOpenTeam: (team: number) => void }) {
   const [level, setLevel] = useState("all");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -59,7 +59,7 @@ export default function Matches({ session }: { session: Session }) {
       </div>
       <div className="match-grid">
         {matches.map((match) => (
-          <MatchCard key={match.id} match={match} homeTeam={session.homeTeam} />
+          <MatchCard key={match.id} match={match} homeTeam={session.homeTeam} onOpenTeam={onOpenTeam} />
         ))}
       </div>
       {!matches.length && <p className="empty">No matches found.</p>}

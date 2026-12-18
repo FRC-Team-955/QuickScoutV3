@@ -11,12 +11,14 @@ import { applyEvent, applyPublishedSchedule, formatPersonName, matchMatchesQueue
 import { changeSession } from "@/lib/storage";
 import { applyCollectionMode, endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
+import type { NexusSource } from "@/lib/use-nexus";
 import type { EventSource } from "@/lib/use-event";
 
 export default function Lead({
   session,
   change,
   source,
+  nexusSource,
   network,
   saving,
   user,
@@ -26,6 +28,7 @@ export default function Lead({
   session: Session;
   change: ChangeSession;
   source: EventSource;
+  nexusSource: NexusSource;
   network: boolean;
   saving: boolean;
   user: string;
@@ -414,8 +417,25 @@ export default function Lead({
               <Input type="password" autoComplete="off" defaultValue={session.tbaApiKey ?? ""}
                 placeholder={source.hasApiKey ? "Connected" : "Connect The Blue Alliance"}
                 onBlur={event => void change(current => ({ ...current, tbaApiKey: event.target.value.trim() }))} />
-              <small className="block text-muted-foreground">Saved only on this device. Scouts use your published event data.</small>
+              <small className="block text-muted-foreground">Create a Read API key in your <a className="underline" href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer">TBA account</a>. Saved only on this device; scouts use published data.</small>
             </label>
+            <details className="plain-section">
+              <summary>Live pit queue times (optional)</summary>
+              <label className="block space-y-2">Nexus API key
+                <Input type="password" autoComplete="off" defaultValue={session.nexusApiKey ?? ""}
+                  placeholder={nexusSource.hasApiKey ? "Configured" : "Nexus key"}
+                  onBlur={event => void change(current => ({ ...current, nexusApiKey: event.target.value.trim() }))} />
+              </label>
+              <label className="block space-y-2">Nexus event key
+                <Input defaultValue={session.nexusKeys[session.eventKey] ?? session.eventKey}
+                  onBlur={event => void change(current => ({ ...current, nexusKeys: { ...current.nexusKeys, [current.eventKey]: event.target.value.trim() } }))} />
+              </label>
+              <p className="text-sm text-muted-foreground">Get a key from <a className="underline" href="https://frc.nexus/en/api" target="_blank" rel="noreferrer">Nexus</a>. Keep lead open on this device to share queue times every minute. The key stays here.</p>
+              <Button variant="outline" disabled={!network || !nexusSource.hasApiKey || nexusSource.loading || session.eventKey === "demo"} onClick={() => void nexusSource.refresh()}>
+                {nexusSource.loading ? "Refreshing queue…" : "Refresh pit queue"}
+              </Button>
+              {nexusSource.error && <p role="alert">{nexusSource.error}</p>}
+            </details>
             <label className="block space-y-2">
               TBA event key
               <Input

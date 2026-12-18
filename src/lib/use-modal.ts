@@ -43,7 +43,7 @@ export function useModal(open: boolean, onClose: () => void) {
       element.removeEventListener("keydown", keydown);
       siblings.forEach(([sibling, inert]) => { sibling.inert = inert; });
       document.body.style.overflow = previousOverflow;
-      if (previousFocus?.isConnected) previousFocus.focus();
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, [open]);
   return ref;

@@ -2,7 +2,7 @@ import { useModal } from "./lib/use-modal";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Wifi, WifiOff, ArrowDownToLine, QrCode, RefreshCw, ScanLine, X } from "lucide-react";
 import SuccessFeedback from "./components/SuccessFeedback";
-import { Menu, ClipboardList, CalendarDays, LayoutDashboard } from "lucide-react";
+import { Menu, ClipboardList, CalendarDays, LayoutDashboard, Wrench } from "lucide-react";
 import { Button } from "./components/ui/button";
 import OfflineShareCard from "./components/OfflineShareCard";
 import Scouting from "./pages/Scouting";
@@ -11,6 +11,8 @@ import Matches from "./pages/Matches";
 import Lead from "./pages/Lead";
 import OPR from "./pages/OPR";
 import Leaderboard from "./pages/Leaderboard";
+import TeamViewer from "./components/TeamViewer";
+import { useNexus } from "./lib/use-nexus";
 import PitDisplay from "./pages/PitDisplay";
 import { useSession } from "./lib/use-session";
 import { useEvent } from "./lib/use-event";
@@ -22,8 +24,8 @@ import { signOut, sendEmailVerification } from "firebase/auth";
 import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
-import { applyPublishedSchedule, formatPersonName, type Report, type Session } from "./lib/model";
-import { applyCollectionMode, acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
+import { formatPersonName, type Report } from "./lib/model";
+import { applyLiveQueueDoc, acknowledgeUpload, hasReportUpdates, mergeDownloadedReports, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
 const tabs = [
@@ -56,6 +58,7 @@ export default function App() {
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [teamCard, setTeamCard] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
@@ -67,8 +70,10 @@ export default function App() {
     mobile.addEventListener("change", closeOnDesktop);
     return () => mobile.removeEventListener("change", closeOnDesktop);
   }, []);
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [tab]);
   const source = useEvent(session, change, network);
-
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const transferBusy = useRef(false);
@@ -76,44 +81,7 @@ export default function App() {
   const schoolAccount = /^[^@]+@student[.]csd509j[.]net$/.test(user?.email ?? "");
   const accountAuthorized =
     !!user && isLead !== undefined && (isLead || (schoolAccount && emailVerified));
-
-  function applyLiveQueueDoc(
-    current: Session,
-    data: Record<string, unknown> | undefined,
-    uid: string,
-  ): Session {
-    const parsed = parseQueueDoc(data);
-    let next = parsed.scheduleState ? applyPublishedSchedule(current, parsed.scheduleState) : current;
-    next = {
-      ...next,
-      queue: parsed.queue,
-      activeMatch: parsed.activeMatch,
-    };
-    next = applyCollectionMode(next, parsed.collectionMode);
-    const myAssignment = parsed.activeMatch?.assignments?.[uid];
-    if (
-      !next.offline &&
-      window.location.hash !== "#pit-display" &&
-      myAssignment &&
-      !next.draft &&
-      next.lastStartedMatchId !== parsed.activeMatch!.id
-    ) {
-      next = {
-        ...next,
-        lastStartedMatchId: parsed.activeMatch!.id,
-        draft: {
-          id: crypto.randomUUID(),
-          mode: myAssignment.mode ?? "objective",
-          eventKey: next.eventKey,
-          matchId: parsed.activeMatch!.matchId,
-          team: myAssignment.team,
-          ownerUid: uid,
-          values: {},
-        },
-      };
-    }
-    return next;
-  }
+  const nexusSource = useNexus(session, change, network, accountAuthorized, !!isLead);
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -181,7 +149,7 @@ export default function App() {
         const data = snapshot.data();
         let openedDraft = false;
         void change((current) => {
-          const next = applyLiveQueueDoc(current, data, currentUid);
+          const next = applyLiveQueueDoc(current, data, currentUid, window.location.hash !== "#pit-display");
           openedDraft = !current.draft && !!next.draft;
           return fromServer ? { ...next, lastSync: now } : next;
         }).then((saved) => {
@@ -357,7 +325,7 @@ useEffect(() => {
 
   useEffect(() => {
     const update = () => setNetwork(navigator.onLine);
-    const navigate = () => setTab(route());
+    const navigate = () => { setTab(route()); setTeamCard(null); setMenuOpen(false); };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     window.addEventListener("hashchange", navigate);
@@ -447,7 +415,7 @@ useEffect(() => {
     if (!canTransfer(account.uid)) return;
     setLastServerContact(Date.now());
     const data = snapshot.data();
-    await change((current) => applyLiveQueueDoc(current, data, account.uid));
+    await change((current) => applyLiveQueueDoc(current, data, account.uid, window.location.hash !== "#pit-display"));
   }
 
   async function syncAll(account: User, opts?: { quiet?: boolean }) {
@@ -599,15 +567,19 @@ useEffect(() => {
 
   const page = tab.split(":")[0];
   const navigate = (page: string) => {
+    if (page.startsWith("analytics:")) { setTeamCard(Number(page.split(":")[1])); return; }
     window.location.hash = page;
   };
   const event = source.event;
   return (
     <div className={`app-frame${page === "pit-display" ? " pit-view" : ""}`}>
       <SuccessFeedback />
+      {teamCard !== null && <TeamViewer number={teamCard} session={session} change={change} isLead={!!isLead} onClose={() => setTeamCard(null)} />}
+
       <nav className="mobile-nav" aria-label="Mobile navigation">
         {[
           { id: "scouting", label: "Scout", icon: ClipboardList },
+          { id: "pit", label: "Pit", icon: Wrench },
           { id: "matches", label: "Matches", icon: CalendarDays },
           { id: "dashboard", label: "Overview", icon: LayoutDashboard },
         ].map(({ id, label, icon: Icon }) => (
@@ -615,7 +587,7 @@ useEffect(() => {
             <Icon size={21} /><span>{label}</span>
           </a>
         ))}
-        <button aria-current={!["scouting", "matches", "dashboard"].includes(page) ? "page" : undefined} aria-expanded={menuOpen} aria-controls="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
+        <button aria-current={!["scouting", "pit", "matches", "dashboard"].includes(page) ? "page" : undefined} aria-expanded={menuOpen} aria-controls="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>
           <Menu size={21} /><span>More</span>
         </button>
       </nav>
@@ -623,7 +595,7 @@ useEffect(() => {
         <div className="flex items-center justify-between"><strong>QuickScout</strong>
           <Button variant="ghost" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></Button>
         </div>
-        <nav aria-label="More pages">{tabs.filter(item => !["dashboard", "scouting", "matches"].includes(item.id) && (item.id !== "lead" || isLead)).map(item => (
+        <nav aria-label="More pages">{tabs.filter(item => !["dashboard", "scouting", "pit", "matches"].includes(item.id) && (item.id !== "lead" || isLead)).map(item => (
           <a key={item.id} href={`#${item.id}`} aria-current={page === item.id ? "page" : undefined} onClick={() => setMenuOpen(false)}>{item.label}</a>
         ))}</nav>
         <p>{formatPersonName(user.displayName ?? user.email)}</p>
@@ -733,11 +705,6 @@ useEffect(() => {
               {error}
             </div>
           )}
-          {source.error && page !== "lead" && (
-            <div role="alert" className="notice text-amber-300">
-              {source.error}
-            </div>
-          )}
           <Suspense fallback={<p className="empty">Opening page…</p>}>
             {page === "dashboard" && (
               <Dashboard session={session} navigate={navigate} />
@@ -766,7 +733,7 @@ useEffect(() => {
                 onServerContact={() => setLastServerContact(Date.now())}
               />
             )}
-            {page === "matches" && <Matches session={session} />}
+            {page === "matches" && <Matches session={session} onOpenTeam={setTeamCard} />}
             {page === "analytics" && (
               <Analytics
                 key={tab}
@@ -791,13 +758,14 @@ useEffect(() => {
             )}
             {page === "leaderboard" && <Leaderboard session={session} />}
             {page === "pit-display" && (
-              <PitDisplay session={session} change={change} network={network} />
+              <PitDisplay session={session} network={network} />
             )}
             {page === "lead" && (  isLead ? (
               <Lead
                 session={session}
                 change={change}
                 source={source}
+                nexusSource={nexusSource}
                 network={network}
                 saving={saving}
                 user={user.uid}

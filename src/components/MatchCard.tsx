@@ -1,6 +1,6 @@
 import type { Match } from "@/lib/model";
 import { matchLabel, played } from "@/lib/tba";
-export default function MatchCard({ match, homeTeam }: { match: Match; homeTeam: number }) {
+export default function MatchCard({ match, homeTeam, onOpenTeam }: { match: Match; homeTeam: number; onOpenTeam?: (team: number) => void }) {
   const active = match.teams.includes(homeTeam);
   const alliances = [match.redTeams ?? match.teams.slice(0, 3), match.blueTeams ?? match.teams.slice(3, 6)];
   return (
@@ -16,7 +16,7 @@ export default function MatchCard({ match, homeTeam }: { match: Match; homeTeam:
             {alliances[side].length === 3 && alliances[side].every((team) => team > 0) ? (
               alliances[side].map((team) => (
                 <strong key={team} className={team === homeTeam ? "underline underline-offset-4" : ""}>
-                  {team}
+                  {onOpenTeam ? <button type="button" className="hover:underline" onClick={() => onOpenTeam(team)} aria-label={`Team ${team} specs`}>{team}</button> : team}
                 </strong>
               ))
             ) : (

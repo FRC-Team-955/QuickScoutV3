@@ -15,10 +15,11 @@ afterEach(() => vi.unstubAllEnvs());
 it("shows the YouTube input immediately when no webcast is cached", () => {
   const session = initialSession();
   session.events = {};
-  const html = renderToStaticMarkup(createElement(PitDisplay, { session, network: true, change: async () => true }));
+  const html = renderToStaticMarkup(createElement(PitDisplay, { session, network: true }));
   expect(html).toContain('type="url"');
   expect(html).toContain('value="custom" selected=""');
-  expect(html).toContain("Add a Nexus key to enable live queue times.");
+  expect(html).not.toContain("API key");
+  expect(html).not.toContain("Refresh queue");
 });
 
 it("keeps the event webcast selected when one is available", () => {
@@ -27,7 +28,16 @@ it("keeps the event webcast selected when one is available", () => {
     key: "demo", name: "Demo", matches: [], teams: [], updatedAt: 100,
     webcasts: [{ type: "youtube", channel: "skZTO76_SB4" }], officialOprs: {}, warnings: [],
   };
-  const html = renderToStaticMarkup(createElement(PitDisplay, { session, network: true, change: async () => true }));
+  const html = renderToStaticMarkup(createElement(PitDisplay, { session, network: true }));
   expect(html).not.toContain('type="url"');
   expect(html).toContain('value="0" selected=""');
+});
+
+
+it("shows queue times shared by lead without any device key", () => {
+  const session = initialSession();
+  session.nexus.demo = { eventKey: "2026joh", nowQueuing: "Qual 127", matches: [] };
+  const html = renderToStaticMarkup(createElement(PitDisplay, { session, network: true }));
+  expect(html).toContain("Qual 127");
+  expect(html).not.toContain("API key");
 });

@@ -3,6 +3,7 @@ import { deleteDoc, doc, runTransaction } from "firebase/firestore";
 import { db } from "./firebase";
 import { sameReport } from "./transfer";
 import {
+  applyPublishedSchedule,
   assignQueueSlots,
   formatPersonName,
   parseOfflinePlan,
@@ -280,6 +281,31 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
         .filter((entry): entry is QueueParticipant => entry !== null)
     : toParticipants(queue);
   return { queue, participants, activeMatch, scheduleState, collectionMode };
+}
+
+// Consume an assignment already being filled or submitted, including manual/offline work.
+export function applyLiveQueueDoc(current: Session, data: Record<string, unknown> | undefined, uid: string, canOpen = true): Session {
+  const parsed = parseQueueDoc(data);
+  let next = parsed.scheduleState ? applyPublishedSchedule(current, parsed.scheduleState) : current;
+  next = applyCollectionMode({ ...next, queue: parsed.queue, activeMatch: parsed.activeMatch }, parsed.collectionMode);
+  const active = parsed.activeMatch;
+  const assignment = active?.assignments[uid];
+  if (!active || !assignment) return next;
+  const matchesAssignment = (report: Session["draft"]) => report &&
+    report.ownerUid === uid && (report.eventKey ?? "demo") === next.eventKey &&
+    report.matchId === active.matchId && report.team === assignment.team &&
+    report.mode === (assignment.mode ?? "objective");
+  if (matchesAssignment(next.draft) || next.reports.some(matchesAssignment)) {
+    return { ...next, lastStartedMatchId: active.id };
+  }
+  if (next.offline || !canOpen || next.draft || next.lastStartedMatchId === active.id) return next;
+  return {
+    ...next, lastStartedMatchId: active.id,
+    draft: {
+      id: crypto.randomUUID(), mode: assignment.mode ?? "objective", eventKey: next.eventKey,
+      matchId: active.matchId, team: assignment.team, ownerUid: uid, values: {},
+    },
+  };
 }
 
 export function applyCollectionMode(session: Session, mode: CollectionMode | null): Session {
