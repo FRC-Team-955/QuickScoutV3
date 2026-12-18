@@ -11,9 +11,8 @@ export type NexusStatus = {
     times?: { estimatedQueueTime?: number | null };
   }[];
 };
-export async function fetchNexus(eventKey: string, signal: AbortSignal): Promise<NexusStatus> {
-  const apiKey = import.meta.env.VITE_NEXUS_API_KEY;
-  if (!apiKey) throw new Error("Nexus API key is not configured.");
+export async function fetchNexus(eventKey: string, signal: AbortSignal, apiKey = import.meta.env.VITE_NEXUS_API_KEY): Promise<NexusStatus> {
+  if (!apiKey) throw new Error("Add a Nexus key in the queue information section to load queue times.");
   const response = await fetch(`https://frc.nexus/api/v1/event/${encodeURIComponent(eventKey)}`, {
     headers: { "Nexus-Api-Key": apiKey },
     signal,
