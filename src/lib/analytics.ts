@@ -482,8 +482,9 @@ export function scoutRankings(reports: Report[]) {
   >();
   reports.forEach((report) => {
     const cleanName = formatPersonName(report.scoutName) || report.scoutName;
-    const row = scouts.get(report.scoutId) ?? {
-      id: report.scoutId,
+    const scoutKey = report.ownerUid?.trim() ? `account:${report.ownerUid}` : `device:${report.scoutId}`;
+    const row = scouts.get(scoutKey) ?? {
+      id: scoutKey,
       name: cleanName,
       objective: 0,
       subjective: 0,
@@ -495,7 +496,7 @@ export function scoutRankings(reports: Report[]) {
       row.last = report.submittedAt;
       row.name = cleanName;
     }
-    scouts.set(report.scoutId, row);
+    scouts.set(scoutKey, row);
   });
   return [...scouts.values()]
     .map((row) => ({ ...row, total: row.objective + row.subjective + row.pit }))
