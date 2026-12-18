@@ -1,5 +1,6 @@
+import { useModal } from "@/lib/use-modal";
 import { Maximize, Minimize } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,9 +19,11 @@ export default function PitDisplay({
   change: ChangeSession;
   network: boolean;
 }) {
-  const displayRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [fullscreenError, setFullscreenError] = useState("");
+  const displayRef = useModal(fullscreen, () => void toggleFullscreen());
+  const matchesRef = useRef<HTMLDivElement>(null);
+  const cardSize = useRef({ width: 0, height: 0 });
+  const [matchCount, setMatchCount] = useState(5);
   const [now, setNow] = useState(Date.now());
   const [stream, setStream] = useState(false);
   const [webcastIndex, setWebcastIndex] = useState(0);
@@ -53,12 +56,16 @@ export default function PitDisplay({
     return () => document.removeEventListener("fullscreenchange", changed);
   }, []);
   async function toggleFullscreen() {
-    setFullscreenError("");
+    if (fullscreen) {
+      if (document.fullscreenElement === displayRef.current) await document.exitFullscreen();
+      setFullscreen(false);
+      return;
+    }
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await displayRef.current?.requestFullscreen();
+      await displayRef.current?.requestFullscreen();
     } catch {
-      setFullscreenError("Fullscreen unavailable. Try your browser's fullscreen command.");
+      // Embedded browsers may refuse native fullscreen; keep the monitor usable.
+      setFullscreen(true);
     }
   }
   const cached = session.nexus[nexusKey];
@@ -73,7 +80,28 @@ export default function PitDisplay({
   const streamUrl = buildStreamUrl(customStream ? customId ? { type: "youtube", channel: customId } : undefined : webcast);
   const upcomingIndex = session.schedule.findIndex((match) => !played(match));
   const nextIndex = upcomingIndex < 0 ? session.schedule.length - 1 : upcomingIndex;
-  const nearby = session.schedule.slice(Math.max(0, nextIndex - 2), nextIndex + 3);
+  // Keep the next match and its successors visible; history uses any spare rows.
+  const nearbyStart = Math.max(0, Math.min(nextIndex - Math.max(0, matchCount - 3), session.schedule.length - matchCount));
+  const nearby = session.schedule.slice(nearbyStart, nearbyStart + matchCount);
+  useLayoutEffect(() => {
+    const sidebar = matchesRef.current;
+    if (!sidebar) return;
+    const fit = () => {
+      const width = sidebar.clientWidth;
+      if (width !== cardSize.current.width) cardSize.current = { width, height: 0 };
+      const cards = [...sidebar.querySelectorAll<HTMLElement>(".match-card")];
+      cardSize.current.height = Math.max(cardSize.current.height, ...cards.map(card => card.offsetHeight));
+      if (!cards.length) return;
+      const gap = parseFloat(getComputedStyle(sidebar).gap) || 0;
+      const heading = sidebar.querySelector("h3")?.offsetHeight ?? 0;
+      const rows = Math.floor((sidebar.clientHeight - heading) / (cardSize.current.height + gap));
+      setMatchCount(Math.max(1, Math.min(5, rows)));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(sidebar);
+    return () => observer.disconnect();
+  }, [matchCount, session.schedule, nextIndex]);
   const nextHome = session.schedule.find((match) => match.teams.includes(session.homeTeam) && !played(match));
   async function refreshNexus() {
     if (!network || loading) return;
@@ -99,16 +127,22 @@ export default function PitDisplay({
     }
   }
   return (
-    <div ref={displayRef} className="pit-display">
+    <div ref={displayRef} className={`pit-display${fullscreen ? " is-fullscreen" : ""}`} role={fullscreen ? "dialog" : undefined} aria-modal={fullscreen || undefined} aria-label={fullscreen ? "Pit display" : undefined}>
       <div className="pit-display-header">
         <h2>Team {session.homeTeam}<time>{new Date(now).toLocaleTimeString()}</time></h2>
-        <Button variant="outline" onClick={() => void toggleFullscreen()}>
-          {fullscreen ? <Minimize /> : <Maximize />}{fullscreen ? "Exit fullscreen" : "Fullscreen"}
+        <Button
+          variant={fullscreen ? "ghost" : "outline"}
+          size={fullscreen ? "icon" : "default"}
+          className={fullscreen ? "pit-fullscreen-exit" : undefined}
+          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+          title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
+          onClick={() => void toggleFullscreen()}
+        >
+          {fullscreen ? <Minimize /> : <><Maximize />Fullscreen</>}
         </Button>
       </div>
-      {fullscreenError && <p role="alert">{fullscreenError}</p>}
       <div className="pit-display-grid">
-        <div className="pit-matches">
+        <div ref={matchesRef} className="pit-matches">
           <h3>Nearby matches</h3>
           {nearby.map((match) => (
             <MatchCard key={match.id} match={match} homeTeam={session.homeTeam} />
