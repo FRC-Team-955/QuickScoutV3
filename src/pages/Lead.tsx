@@ -9,7 +9,7 @@ import { compareMatches, matchLabel } from "@/lib/tba";
 import { mergeScannedReports, parseReports } from "@/lib/transfer";
 import { applyEvent, applyPublishedSchedule, formatPersonName, matchMatchesQueue, type Session } from "@/lib/model";
 import { changeSession } from "@/lib/storage";
-import { endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
+import { applyCollectionMode, endQueuedMatch, leaveSharedQueue, publishCollectionMode, publishSharedSchedule, startQueuedMatch } from "@/lib/sync";
 import type { ChangeSession } from "@/lib/use-session";
 import type { EventSource } from "@/lib/use-event";
 
@@ -99,13 +99,8 @@ export default function Lead({
     if (modeBusy) return;
     setModeBusy(true);
     setModeMessage("");
-    const localAt = Date.now();
-    await change((current) => ({
-      ...current,
-      offline: targetOffline,
-      offlineUpdatedAt: localAt,
-    }));
     if (!network) {
+      await change(current => ({ ...current, offline: targetOffline, offlineUpdatedAt: Date.now() }));
       setModeMessage("Switched locally. Connect to push this mode to scouts.");
       setModeBusy(false);
       return;
@@ -114,15 +109,13 @@ export default function Lead({
       const pushed = await publishCollectionMode(targetOffline, user);
       onServerContact?.();
       await change((current) => ({
-        ...current,
-        offline: pushed.offline,
-        offlineUpdatedAt: pushed.updatedAt,
+        ...applyCollectionMode(current, pushed),
         lastSync: Date.now(),
       }));
       setModeMessage(
         pushed.offline
           ? "Offline mode pushed. Connected scouts switch now; offline scouts update on next sync."
-          : "Online mode pushed. Scouts return to live queue on next contact.",
+          : "Online mode published. Connected scouts return to the live queue immediately.",
       );
     } catch (error) {
       setModeMessage(error instanceof Error ? error.message : String(error));
@@ -417,6 +410,13 @@ export default function Lead({
           </CardHeader>
           <CardContent className="space-y-4">
             <label className="block space-y-2">
+              TBA API key
+              <Input type="password" autoComplete="off" defaultValue={session.tbaApiKey ?? ""}
+                placeholder={source.hasApiKey ? "Connected" : "Connect The Blue Alliance"}
+                onBlur={event => void change(current => ({ ...current, tbaApiKey: event.target.value.trim() }))} />
+              <small className="block text-muted-foreground">Saved only on this device. Scouts use your published event data.</small>
+            </label>
+            <label className="block space-y-2">
               TBA event key
               <Input
                 value={eventKey}
@@ -427,7 +427,7 @@ export default function Lead({
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={
-                  source.loading || saving || !network || !/^\d{4}[a-z0-9]+$/.test(eventKey)
+                  source.loading || saving || !network || !source.hasApiKey || !/^\d{4}[a-z0-9]+$/.test(eventKey)
                 }
                 onClick={async () => {
                   const ok = await source.refresh(eventKey);

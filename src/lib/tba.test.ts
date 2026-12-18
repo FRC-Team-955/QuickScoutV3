@@ -19,3 +19,8 @@ it("starts YouTube playback muted and inline", () => {
   expect(url.searchParams.get("mute")).toBe("1");
   expect(url.searchParams.get("playsinline")).toBe("1");
 });
+
+it("explains missing TBA setup without asking scouts to edit environment files", async () => {
+  const { fetchEvent } = await import("./tba");
+  await expect(fetchEvent("2026joh", new AbortController().signal, "")).rejects.toThrow("Lead desk");
+});

@@ -1,5 +1,5 @@
 import { compareMatches } from "./tba";
-import { deleteDoc, doc, runTransaction, setDoc } from "firebase/firestore";
+import { deleteDoc, doc, runTransaction } from "firebase/firestore";
 import { db } from "./firebase";
 import { sameReport } from "./transfer";
 import {
@@ -155,6 +155,11 @@ export function buildPublishedSchedule(session: Session): PublishedSchedule {
     updatedAt: event?.updatedAt || Date.now(),
     absent: session.absent,
   };
+  if (event) schedule.eventDetails = {
+    webcasts: event.webcasts, officialOprs: event.officialOprs,
+    officialDprs: event.officialDprs ?? {}, officialCcwms: event.officialCcwms ?? {},
+    rankings: event.rankings ?? {}, warnings: event.warnings,
+  };
   if (session.preferredMatchId) schedule.preferredMatchId = session.preferredMatchId;
   const plan = session.offlinePlans?.[session.eventKey];
   if (plan) schedule.offlinePlan = plan;
@@ -169,6 +174,7 @@ export function serializeScheduleState(schedule: PublishedSchedule): Record<stri
     teams: schedule.teams.map((team) => ({ number: team.number, name: team.name })),
     updatedAt: schedule.updatedAt,
   };
+  if (schedule.eventDetails) out.eventDetails = JSON.parse(JSON.stringify(schedule.eventDetails));
   if (schedule.preferredMatchId) out.preferredMatchId = schedule.preferredMatchId;
   if (schedule.offlinePlan) out.offlinePlan = schedule.offlinePlan;
   if (schedule.absent !== undefined) out.absent = schedule.absent;
@@ -228,6 +234,7 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
         updatedAt: Number(s.updatedAt ?? 0),
         offlinePlan: parseOfflinePlan(s.offlinePlan),
         absent: parseAbsentMap(s.absent),
+        ...(s.eventDetails && typeof s.eventDetails === "object" ? { eventDetails: s.eventDetails as PublishedSchedule["eventDetails"] } : {}),
       };
     }
   }
@@ -240,6 +247,7 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
         offline: m.offline,
         updatedAt: Number(m.updatedAt ?? 0),
         updatedBy: typeof m.updatedBy === "string" ? m.updatedBy : undefined,
+        ...(typeof m.revision === "number" && Number.isSafeInteger(m.revision) && m.revision > 0 ? { revision: m.revision } : {}),
       };
     }
   }
@@ -259,14 +267,28 @@ export function parseQueueDoc(data: Record<string, unknown> | undefined): {
   return { queue, participants, activeMatch, scheduleState, collectionMode };
 }
 
+export function applyCollectionMode(session: Session, mode: CollectionMode | null): Session {
+  if (!mode) return session;
+  const newer = mode.revision !== undefined
+    ? mode.revision >= (session.collectionModeRevision ?? 0)
+    : !session.collectionModeRevision && mode.updatedAt > (session.offlineUpdatedAt ?? 0);
+  return newer ? {
+    ...session, offline: mode.offline, offlineUpdatedAt: mode.updatedAt,
+    ...(mode.revision !== undefined ? { collectionModeRevision: mode.revision } : {}),
+  } : session;
+}
+
 export async function publishCollectionMode(offline: boolean, uid: string): Promise<CollectionMode> {
-  const collectionMode: CollectionMode = {
-    offline,
-    updatedAt: Date.now(),
-    updatedBy: uid,
-  };
-  await withTimeout(setDoc(doc(db, "queue", "test"), { collectionMode }, { merge: true }));
-  return collectionMode;
+  return withTimeout(runTransaction(db, async transaction => {
+    const ref = doc(db, "queue", "test");
+    const snapshot = await transaction.get(ref);
+    const previous = parseQueueDoc(snapshot.data()).collectionMode;
+    const collectionMode: CollectionMode = {
+      offline, updatedAt: Date.now(), updatedBy: uid, revision: (previous?.revision ?? 0) + 1,
+    };
+    transaction.set(ref, { collectionMode }, { mergeFields: ["collectionMode"] });
+    return collectionMode;
+  }));
 }
 
 export async function joinSharedQueue(

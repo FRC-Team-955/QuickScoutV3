@@ -125,3 +125,41 @@ describe("cached morning coverage", () => {
     expect(new Set(positions).size).toBe(1);
   });
 });
+
+// Collection commands use server ordering, independent of device clock differences.
+describe("collection mode recovery", () => {
+  it("returns an offline scout online even when its clock is ahead", async () => {
+    const { applyCollectionMode } = await import("./sync");
+    const draft = report();
+    const scout = { ...initialSession(), offline: true, offlineUpdatedAt: 99999999, collectionModeRevision: 4, draft };
+    const next = applyCollectionMode(scout, { offline: false, updatedAt: 10, revision: 5 });
+    expect(next.offline).toBe(false);
+    expect(next.collectionModeRevision).toBe(5);
+    expect(next.draft).toBe(draft);
+    expect(applyCollectionMode(next, { offline: true, updatedAt: 999999999, revision: 4 }).offline).toBe(false);
+  });
+
+  it("accepts the first revision after an older offline-mode command", async () => {
+    const { applyCollectionMode } = await import("./sync");
+    const scout = { ...initialSession(), offline: true, offlineUpdatedAt: 5000 };
+    expect(applyCollectionMode(scout, { offline: false, updatedAt: 1, revision: 1 }).offline).toBe(false);
+  });
+
+  it("shares TBA results with a fresh scout without publishing credentials", () => {
+    const lead = initialSession();
+    lead.tbaApiKey = "local-key-never-shared";
+    lead.events.demo = {
+      key: "demo", name: "Trial", matches: lead.schedule, teams: [], updatedAt: 100,
+      webcasts: [{ type: "youtube", channel: "skZTO76_SB4" }],
+      officialOprs: { frc955: 100 }, rankings: { frc955: { rank: 1, wins: 4, losses: 0, ties: 0 } }, warnings: [],
+    };
+    const published = buildPublishedSchedule(lead);
+    expect(JSON.stringify(published)).not.toContain(lead.tbaApiKey);
+    const incoming = parseQueueDoc(JSON.parse(JSON.stringify({ scheduleState: published }))).scheduleState!;
+    const scout = applyPublishedSchedule(initialSession(), incoming);
+    expect(scout.events.demo.webcasts).toEqual(lead.events.demo.webcasts);
+    expect(scout.events.demo.officialOprs).toEqual({ frc955: 100 });
+    expect(scout.events.demo.rankings?.frc955.rank).toBe(1);
+    expect(scout.tbaApiKey).toBeUndefined();
+  });
+});

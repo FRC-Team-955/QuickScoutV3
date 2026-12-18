@@ -23,7 +23,7 @@ import AuthPanel from "./components/AuthPanel";
 import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc, disableNetwork, enableNetwork } from "firebase/firestore";
 import BrosNotLead from "./pages/BrosNotLead";
 import { applyPublishedSchedule, formatPersonName, type Report, type Session } from "./lib/model";
-import { acknowledgeUpload, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
+import { applyCollectionMode, acknowledgeUpload, mergeDownloadedReports, parseQueueDoc, withTimeout } from "./lib/sync";
 const Analytics = lazy(() => import("./pages/Analytics"));
 const OfflineScanCard = lazy(() => import("./components/OfflineScanCard"));
 const tabs = [
@@ -89,16 +89,7 @@ export default function App() {
       queue: parsed.queue,
       activeMatch: parsed.activeMatch,
     };
-    if (
-      parsed.collectionMode &&
-      parsed.collectionMode.updatedAt > (next.offlineUpdatedAt ?? 0)
-    ) {
-      next = {
-        ...next,
-        offline: parsed.collectionMode.offline,
-        offlineUpdatedAt: parsed.collectionMode.updatedAt,
-      };
-    }
+    next = applyCollectionMode(next, parsed.collectionMode);
     const myAssignment = parsed.activeMatch?.assignments?.[uid];
     if (
       !next.offline &&
@@ -178,7 +169,7 @@ export default function App() {
   }, [user, network, sessionReady, roleRetry, change]);
 
   useEffect(() => {
-    if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
+    if (!user || !sessionReady || !accountAuthorized || !network) return;
     const currentUid = user.uid;
     const unsubscribe = onSnapshot(
       doc(db, "queue", "test"),
@@ -190,7 +181,6 @@ export default function App() {
         const data = snapshot.data();
         let openedDraft = false;
         void change((current) => {
-          if (current.offline) return current;
           const next = applyLiveQueueDoc(current, data, currentUid);
           openedDraft = !current.draft && !!next.draft;
           return fromServer ? { ...next, lastSync: now } : next;
@@ -205,7 +195,7 @@ export default function App() {
       },
     );
     return unsubscribe;
-  }, [user, sessionReady, accountAuthorized, network, session?.offline, change]);
+  }, [user, sessionReady, accountAuthorized, network, change]);
 
   useEffect(() => {
     if (!user || !sessionReady || !accountAuthorized || !network || session?.offline) return;
@@ -736,7 +726,7 @@ useEffect(() => {
                 : "Demo schedule"}
               {event?.warnings.map((warning) => `, ${warning}`)}
             </span>
-            <Button
+            {isLead && <Button
               variant="ghost"
               size="sm"
               disabled={
@@ -745,11 +735,11 @@ useEffect(() => {
                 !network ||
                 session.eventKey === "demo"
               }
-              onClick={() => void source.refresh()}
+              onClick={() => navigate("lead")}
             >
               <RefreshCw size={14} />
-              {source.loading ? "Refreshing…" : "Refresh TBA"}
-            </Button>
+              Refresh event in Lead desk
+            </Button>}
           </div>
         </details>
         <main className="shell app-content">

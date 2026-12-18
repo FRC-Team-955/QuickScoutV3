@@ -4,6 +4,7 @@ import { applyEvent, type Session } from "./model";
 import type { ChangeSession } from "./use-session";
 
 export function useEvent(session: Session | null, change: ChangeSession, network: boolean) {
+  const apiKey = session?.tbaApiKey || import.meta.env.VITE_TBA_API_KEY;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -23,7 +24,7 @@ export function useEvent(session: Session | null, change: ChangeSession, network
     setError("");
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const event = await fetchEvent(key, controller.signal);
+      const event = await fetchEvent(key, controller.signal, apiKey);
       if (controller.signal.aborted) return false;
       return await change((current) => {
         if (controller.signal.aborted) throw new Error("Refresh stopped before saving.");
@@ -42,6 +43,6 @@ export function useEvent(session: Session | null, change: ChangeSession, network
       if (request.current === controller) setLoading(false);
     }
   }
-  return { event: session?.events[session.eventKey], refresh, loading, error };
+  return { hasApiKey: !!apiKey, event: session?.events[session.eventKey], refresh, loading, error };
 }
 export type EventSource = ReturnType<typeof useEvent>;

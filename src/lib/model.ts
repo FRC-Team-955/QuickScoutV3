@@ -99,11 +99,13 @@ export type PublishedSchedule = {
   updatedAt: number;
   offlinePlan?: OfflinePlan;
   absent?: Record<string, number[]>;
+  eventDetails?: Pick<EventData, "webcasts" | "officialOprs" | "officialDprs" | "officialCcwms" | "rankings" | "warnings">;
 };
 export type CollectionMode = {
   offline: boolean;
   updatedAt: number;
   updatedBy?: string;
+  revision?: number;
 };
 export type Session = {
   schemaVersion: 1;
@@ -111,6 +113,8 @@ export type Session = {
   name: string;
   offline: boolean;
   offlineUpdatedAt?: number;
+  collectionModeRevision?: number;
+  tbaApiKey?: string;
   lastSync: number | null;
   roleCache?: Record<string, { lead: boolean; checkedAt: number }>;
   offlinePlans?: Record<string, OfflinePlan>;
@@ -296,12 +300,12 @@ export function applyPublishedSchedule(session: Session, published: PublishedSch
     updatedAt: published.updatedAt || existingEvent?.updatedAt || Date.now(),
     matches: mergedMatches,
     teams: published.teams.length ? published.teams : (existingEvent?.teams ?? []),
-    webcasts: existingEvent?.webcasts ?? [],
-    officialOprs: existingEvent?.officialOprs ?? {},
-    officialDprs: existingEvent?.officialDprs ?? {},
-    officialCcwms: existingEvent?.officialCcwms ?? {},
-    rankings: existingEvent?.rankings ?? {},
-    warnings: existingEvent?.warnings ?? [],
+    webcasts: published.eventDetails?.webcasts ?? existingEvent?.webcasts ?? [],
+    officialOprs: published.eventDetails?.officialOprs ?? existingEvent?.officialOprs ?? {},
+    officialDprs: published.eventDetails?.officialDprs ?? existingEvent?.officialDprs ?? {},
+    officialCcwms: published.eventDetails?.officialCcwms ?? existingEvent?.officialCcwms ?? {},
+    rankings: published.eventDetails?.rankings ?? existingEvent?.rankings ?? {},
+    warnings: published.eventDetails?.warnings ?? existingEvent?.warnings ?? [],
   };
   return {
     ...session,
