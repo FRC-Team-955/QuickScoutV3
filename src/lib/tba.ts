@@ -54,9 +54,8 @@ export function normalizeMatches(matches: TbaMatch[]): Match[] {
     .sort(compareMatches);
 }
 
-export async function fetchEvent(key: string, signal: AbortSignal): Promise<EventData> {
-  const apiKey = import.meta.env.VITE_TBA_API_KEY;
-  if (!apiKey) throw new Error("Set VITE_TBA_API_KEY in .env.local, then restart the dev server.");
+export async function fetchEvent(key: string, signal: AbortSignal, apiKey = import.meta.env.VITE_TBA_API_KEY): Promise<EventData> {
+  if (!apiKey) throw new Error("Connect The Blue Alliance in Lead desk → Event setup before loading an event.");
   if (!/^\d{4}[a-z0-9]+$/.test(key)) throw new Error("Use a TBA event key, for example 2026joh.");
   async function get<T>(path: string): Promise<T> {
     const response = await fetch(`https://www.thebluealliance.com/api/v3/event/${key}${path}`, {

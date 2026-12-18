@@ -41,3 +41,12 @@ it("reconnecting with an assigned offline station does not write the roster agai
   await registerOfflineStation(session, "scout");
   expect(fake.writes).toEqual([]);
 });
+
+it("publishes mode changes with a monotonic revision", async () => {
+  const { publishCollectionMode } = await import("./sync");
+  fake.data = { collectionMode: { offline: true, updatedAt: Date.now() + 100000, revision: 8 } };
+  const command = await publishCollectionMode(false, "lead");
+  expect(command).toMatchObject({ offline: false, revision: 9, updatedBy: "lead" });
+  expect(fake.data.collectionMode).toEqual(command);
+  expect(fake.writes[0].options.mergeFields).toEqual(["collectionMode"]);
+});
