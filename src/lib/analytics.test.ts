@@ -128,3 +128,24 @@ describe("analytics search, summary, consistency, and sorting", () => {
     expect(ranked[0].name).toBe("John Smith");
   });
 });
+
+
+describe("scout account identity", () => {
+  it("combines one scout across browsers and keeps totals and latest name", () => {
+    const rows = scoutRankings([
+      mkReport({ ownerUid: "arin", scoutId: "phone", scoutName: "arin.jander@student.csd509j.net", submittedAt: 100 }),
+      mkReport({ ownerUid: "arin", scoutId: "incognito", scoutName: "Arin Jander", mode: "subjective", submittedAt: 200 }),
+      mkReport({ ownerUid: "arin", scoutId: "laptop", scoutName: "Arin Jander", mode: "pit", matchId: null, submittedAt: 150 }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: "Arin Jander", objective: 1, subjective: 1, pit: 1, total: 3, last: 200 });
+  });
+  it("keeps different accounts separate even on one device or with identical names", () => {
+    const rows = scoutRankings([
+      mkReport({ ownerUid: "person-a", scoutId: "shared-laptop", scoutName: "Alex" }),
+      mkReport({ ownerUid: "person-b", scoutId: "shared-laptop", scoutName: "Alex" }),
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.total)).toEqual([1, 1]);
+  });
+});
